@@ -273,6 +273,58 @@ export function createCollaboratorRecord(
   }
 }
 
+class FallbackToLocalError extends Error {}
+
+function extractApiErrorMessage(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null
+  const obj = payload as { ok?: unknown; error?: unknown }
+  // Only treat as our backend's domain error if `ok === false` and `error` is a non-empty string.
+  if (obj.ok === false && typeof obj.error === 'string' && obj.error.trim()) {
+    return obj.error.trim()
+  }
+  return null
+}
+
+async function parseCollaboratorApiResponse<T>(res: Response): Promise<T> {
+  const contentType = (res.headers.get('content-type') ?? '').toLowerCase()
+  if (
+    res.status === 404 ||
+    res.status === 405 ||
+    res.status >= 500 ||
+    !contentType.includes('application/json')
+  ) {
+    throw new FallbackToLocalError()
+  }
+
+  let json: unknown
+  try {
+    json = await res.json()
+  } catch {
+    throw new FallbackToLocalError()
+  }
+
+  const domainError = extractApiErrorMessage(json)
+  if (!res.ok) {
+    if (domainError) {
+      throw new Error(domainError)
+    }
+    throw new FallbackToLocalError()
+  }
+
+  if (!json || typeof json !== 'object' || (json as { ok?: unknown }).ok !== true) {
+    if (domainError) {
+      throw new Error(domainError)
+    }
+    throw new FallbackToLocalError()
+  }
+
+  return json as T
+}
+
+function isFallbackError(error: unknown): boolean {
+  return error instanceof FallbackToLocalError || error instanceof TypeError
+}
+
 function localCountsMap(signups: CollaboratorSignupRecord[]): Record<string, number> {
   const counts: Record<string, number> = {}
   for (const item of signups) {
@@ -293,17 +345,17 @@ export async function fetchCollaboratorsDirectory(): Promise<{
     const res = await fetch('/api/collaborators', {
       headers: { Accept: 'application/json' },
     })
-    if (!res.ok) throw new Error('Server unavailable')
-    const json = (await res.json()) as {
-      ok?: boolean
-      collaborators?: CollaboratorRecord[]
+    const json = await parseCollaboratorApiResponse<{
+      ok: true
+      collaborators: CollaboratorRecord[]
       counts?: Record<string, number>
-    }
-    if (!json.ok || !Array.isArray(json.collaborators)) {
-      throw new Error('Invalid server response')
+    }>(res)
+
+    if (!Array.isArray(json.collaborators)) {
+      throw new FallbackToLocalError()
     }
 
-    let merged = [...json.collaborators]
+    const merged = [...json.collaborators]
     const serverSlugs = new Set(merged.map((c) => c.slug.toLowerCase()))
 
     // Sync any pre-existing browser-local collaborators to the server store once.
@@ -318,15 +370,13 @@ export async function fetchCollaboratorsDirectory(): Promise<{
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(item),
           })
-          if (pushRes.ok) {
-            const pushed = (await pushRes.json()) as {
-              ok?: boolean
-              collaborator?: CollaboratorRecord
-            }
-            if (pushed.ok && pushed.collaborator) {
-              merged.push(pushed.collaborator)
-              serverSlugs.add(pushed.collaborator.slug.toLowerCase())
-            }
+          const pushed = await parseCollaboratorApiResponse<{
+            ok: true
+            collaborator: CollaboratorRecord
+          }>(pushRes)
+          if (pushed.collaborator) {
+            merged.push(pushed.collaborator)
+            serverSlugs.add(pushed.collaborator.slug.toLowerCase())
           }
         } catch {
           // Keep going if individual sync fails.
@@ -360,27 +410,20 @@ export async function createCollaboratorRemote(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(localDraft),
     })
-    const contentType = res.headers.get('content-type') ?? ''
-    if (!contentType.includes('application/json')) {
-      throw new Error('FALLBACK_LOCAL')
-    }
-    const json = (await res.json()) as {
-      ok?: boolean
-      collaborator?: CollaboratorRecord
-      error?: string
-    }
-    if (!res.ok || !json.ok || !json.collaborator) {
-      throw new Error(json.error || 'Could not add collaborator.')
-    }
+    const json = await parseCollaboratorApiResponse<{
+      ok: true
+      collaborator: CollaboratorRecord
+    }>(res)
+
     const next = [
       json.collaborator,
-      ...existing.filter((item) => item.id !== json.collaborator!.id),
+      ...existing.filter((item) => item.id !== json.collaborator.id),
     ]
     saveCollaborators(next)
     notifyCollaboratorUpdate()
     return json.collaborator
   } catch (error) {
-    if (error instanceof Error && error.message !== 'FALLBACK_LOCAL' && !(error instanceof TypeError)) {
+    if (!isFallbackError(error)) {
       throw error
     }
     const next = [localDraft, ...existing]
@@ -431,29 +474,21 @@ export async function submitCollaboratorWaitlist(input: {
         collaborators: rawParam || undefined,
       }),
     })
-    const contentType = res.headers.get('content-type') ?? ''
-    if (!contentType.includes('application/json')) {
-      throw new Error('FALLBACK_LOCAL')
-    }
-    const json = (await res.json()) as {
-      ok?: boolean
-      signup?: CollaboratorSignupRecord
-      error?: string
-    }
-    if (!res.ok || !json.ok || !json.signup) {
-      throw new Error(json.error || 'Could not register waitlist email.')
-    }
+    const json = await parseCollaboratorApiResponse<{
+      ok: true
+      signup: CollaboratorSignupRecord
+    }>(res)
 
     const existingLocal = loadLocalCollaboratorSignups()
     const nextLocal = [
       json.signup,
-      ...existingLocal.filter((entry) => entry.id !== json.signup!.id),
+      ...existingLocal.filter((entry) => entry.id !== json.signup.id),
     ]
     saveLocalCollaboratorSignups(nextLocal)
     notifyCollaboratorUpdate()
     return json.signup
   } catch (error) {
-    if (error instanceof Error && error.message !== 'FALLBACK_LOCAL' && !(error instanceof TypeError)) {
+    if (!isFallbackError(error)) {
       throw error
     }
 
@@ -499,25 +534,22 @@ export async function fetchCollaboratorDashboard(input: {
     const res = await fetch(`/api/collaborators/dashboard?${query.toString()}`, {
       headers: { Accept: 'application/json' },
     })
-    const contentType = res.headers.get('content-type') ?? ''
-    if (!contentType.includes('application/json')) {
-      throw new Error('FALLBACK_LOCAL')
+    const json = await parseCollaboratorApiResponse<{
+      ok: true
+      collaborator: CollaboratorDashboardPayload['collaborator']
+      signups: CollaboratorSignupRecord[]
+    }>(res)
+
+    if (!json.collaborator || !Array.isArray(json.signups)) {
+      throw new FallbackToLocalError()
     }
-    const json = (await res.json()) as {
-      ok?: boolean
-      error?: string
-      collaborator?: CollaboratorDashboardPayload['collaborator']
-      signups?: CollaboratorSignupRecord[]
-    }
-    if (!res.ok || !json.ok || !json.collaborator || !Array.isArray(json.signups)) {
-      throw new Error(json.error || 'Could not load collaborator dashboard.')
-    }
+
     return {
       collaborator: json.collaborator,
       signups: json.signups,
     }
   } catch (error) {
-    if (error instanceof Error && error.message !== 'FALLBACK_LOCAL' && !(error instanceof TypeError)) {
+    if (!isFallbackError(error)) {
       throw error
     }
 

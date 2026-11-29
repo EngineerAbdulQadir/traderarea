@@ -3,6 +3,13 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express, { type Request, type Response } from 'express'
 import { getMarketCandlesDetailed, type MarketCandle } from './lib/marketCandles.ts'
+import {
+  createCollaborator,
+  deleteCollaboratorById,
+  getCollaboratorDashboardData,
+  listCollaboratorsWithCounts,
+  recordCollaboratorWaitlistSignup,
+} from './lib/collaboratorStore.ts'
 
 export type { MarketCandle }
 
@@ -12,6 +19,80 @@ const IS_PROD = process.env.NODE_ENV === 'production'
 
 async function createApp() {
   const app = express()
+  app.use(express.json({ limit: '64kb' }))
+
+  app.get('/api/collaborators', (_req: Request, res: Response) => {
+    const data = listCollaboratorsWithCounts()
+    res.json({ ok: true, ...data })
+  })
+
+  app.post('/api/collaborators', (req: Request, res: Response) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {}
+    const name = typeof body.name === 'string' ? body.name : ''
+    const handle = typeof body.handle === 'string' ? body.handle : undefined
+    const id = typeof body.id === 'string' ? body.id : undefined
+    const dashboardKey = typeof body.dashboardKey === 'string' ? body.dashboardKey : undefined
+    const createdAt = typeof body.createdAt === 'string' ? body.createdAt : undefined
+
+    try {
+      const collaborator = createCollaborator({ name, handle, id, dashboardKey, createdAt })
+      res.status(201).json({ ok: true, collaborator })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not create collaborator.'
+      const status = message.includes('already exists') ? 409 : 400
+      res.status(status).json({ ok: false, error: message })
+    }
+  })
+
+  app.delete('/api/collaborators/:id', (req: Request, res: Response) => {
+    const id = String(req.params.id ?? '')
+    const removed = deleteCollaboratorById(id)
+    if (!removed) {
+      res.status(404).json({ ok: false, error: 'Collaborator not found.' })
+      return
+    }
+    res.json({ ok: true })
+  })
+
+  app.post('/api/collaborators/waitlist', (req: Request, res: Response) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {}
+    const email = typeof body.email === 'string' ? body.email : ''
+    const collaboratorParam =
+      typeof body.collaboratorSlug === 'string'
+        ? body.collaboratorSlug
+        : typeof body.collaborators === 'string'
+          ? body.collaborators
+          : null
+
+    try {
+      const signup = recordCollaboratorWaitlistSignup({ email, collaboratorParam })
+      res.status(201).json({ ok: true, signup })
+    } catch (error) {
+      const err = error as Error & { statusCode?: number }
+      res.status(err.statusCode ?? 400).json({
+        ok: false,
+        error: err.message || 'Could not register waitlist email.',
+      })
+    }
+  })
+
+  app.get('/api/collaborators/dashboard', (req: Request, res: Response) => {
+    const collaboratorParam = String(
+      req.query.collaborators ?? req.query.collaborator ?? '',
+    ).trim()
+    const key = String(req.query.key ?? '').trim()
+
+    try {
+      const data = getCollaboratorDashboardData({ collaboratorParam, key })
+      res.json({ ok: true, ...data })
+    } catch (error) {
+      const err = error as Error & { statusCode?: number }
+      res.status(err.statusCode ?? 400).json({
+        ok: false,
+        error: err.message || 'Could not load collaborator dashboard.',
+      })
+    }
+  })
 
   app.get('/api/market/candles', async (req: Request, res: Response) => {
     const symbol = String(req.query.symbol ?? '').trim()

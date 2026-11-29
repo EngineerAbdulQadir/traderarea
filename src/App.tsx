@@ -23,6 +23,8 @@ import { EntriesPage } from '@/pages/Entries'
 import { NotesPage } from '@/pages/Notes'
 import { ReportsPage } from '@/pages/Reports'
 import { WaitlistPage } from '@/pages/Waitlist'
+import { CollaboratorWaitlistPage } from '@/pages/CollaboratorWaitlist'
+import { CollaboratorDashboardPage } from '@/pages/CollaboratorDashboard'
 import { AdminDashboardPage } from '@/pages/AdminDashboard'
 import { ReplayPage } from '@/pages/Replay'
 import { StatsPage } from '@/pages/Stats'
@@ -90,6 +92,11 @@ export default function App() {
           }
         />
         <Route path="waitlist" element={<WaitlistPage />} />
+        <Route path="collaborators" element={<CollaboratorWaitlistPage />} />
+        <Route path="collaborators/dashboard" element={<CollaboratorDashboardPage />} />
+        <Route path="collaborator-dashboard" element={<CollaboratorDashboardPage />} />
+        <Route path="collaborator-waitlist" element={<Navigate to="/collaborators" replace />} />
+        <Route path="waitlist/collaborators" element={<Navigate to="/collaborators" replace />} />
         <Route element={<RequireAuth />}>
           <Route path="admin" element={<AdminDashboardPage />} />
           <Route path="owner" element={<Navigate to="/admin" replace />} />

@@ -98,6 +98,268 @@
         }
       },
       "required": ["uid", "userEmail", "ezeEmail", "orderId", "challengeSize", "status", "createdAt"]
+    },
+    "Collaborator": {
+      "title": "Collaborator",
+      "description": "Owner-managed collaborator profile with waitlist slug and private dashboard access key.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slugKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "handle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "dashboardKey": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dashboardKeyHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "slug",
+        "slugKey",
+        "dashboardKey",
+        "dashboardKeyHash",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "CollaboratorLink": {
+      "title": "CollaboratorLink",
+      "description": "Public non-PII partner routing metadata for resolving co-branded waitlist URLs.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slugKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["name", "slug", "slugKey", "ownerUid", "createdAt"]
+    },
+    "CollaboratorPortal": {
+      "title": "CollaboratorPortal",
+      "description": "Partner dashboard metadata keyed by SHA-256 hash of the private dashboard key.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slugKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "handle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": ["name", "slug", "slugKey", "ownerUid", "createdAt"]
+    },
+    "CollaboratorPortalEntry": {
+      "title": "CollaboratorPortalEntry",
+      "description": "Synced waitlist referral entry visible inside the hashed partner portal subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "portalHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        },
+        "collaboratorSlug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "collaboratorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "referralPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "portalHash",
+        "email",
+        "collaboratorSlug",
+        "collaboratorName",
+        "referralPath",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "CollaboratorSignup": {
+      "title": "CollaboratorSignup",
+      "description": "Waitlist signup attributed to a collaborator referral link.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        },
+        "collaboratorSlug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "collaboratorSlugKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "collaboratorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "referralPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "collaboratorSlug",
+        "collaboratorSlugKey",
+        "collaboratorName",
+        "referralPath",
+        "ownerUid",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -112,6 +374,26 @@
     "/partner_verifications/{requestId}": {
       "schema": { "$ref": "#/entities/PartnerVerification" },
       "description": "Eze Funded partner purchase verification requests for unlocking extra account slots."
+    },
+    "/collaborators/{slugKey}": {
+      "schema": { "$ref": "#/entities/Collaborator" },
+      "description": "Owner-managed collaborator directory records including private dashboard keys."
+    },
+    "/collaborator_links/{slugKey}": {
+      "schema": { "$ref": "#/entities/CollaboratorLink" },
+      "description": "Public non-PII collaborator link lookup documents."
+    },
+    "/collaborator_portals/{dashboardKeyHash}": {
+      "schema": { "$ref": "#/entities/CollaboratorPortal" },
+      "description": "Hashed partner portal metadata accessed via private dashboard key."
+    },
+    "/collaborator_portals/{dashboardKeyHash}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/CollaboratorPortalEntry" },
+      "description": "Synced referral signups scoped under the hashed partner portal."
+    },
+    "/collaborator_signups/{signupId}": {
+      "schema": { "$ref": "#/entities/CollaboratorSignup" },
+      "description": "Partner waitlist signups attributed to a collaborator link."
     }
   }
 }

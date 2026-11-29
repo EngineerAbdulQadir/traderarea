@@ -16,6 +16,7 @@ import { useTheme } from '@/hooks/useTheme'
 import {
   loadCollaborators,
   resolveCollaboratorDisplayName,
+  resolveCollaboratorRemoteName,
   submitCollaboratorWaitlist,
 } from '@/lib/collaborators'
 
@@ -116,10 +117,28 @@ export function CollaboratorWaitlistPage() {
 
   const rawCollaborator =
     searchParams.get('collaborators') ?? searchParams.get('collaborator')
-  const collaboratorName = useMemo(
+  const fallbackCollaboratorName = useMemo(
     () => resolveCollaboratorDisplayName(rawCollaborator, loadCollaborators()),
     [rawCollaborator],
   )
+  const [remoteCollaboratorName, setRemoteCollaboratorName] = useState<string | null>(null)
+  const collaboratorName = remoteCollaboratorName ?? fallbackCollaboratorName
+
+  useEffect(() => {
+    let active = true
+    setRemoteCollaboratorName(null)
+    if (!rawCollaborator) return () => { active = false }
+
+    void resolveCollaboratorRemoteName(rawCollaborator).then((resolved) => {
+      if (active && resolved) {
+        setRemoteCollaboratorName(resolved)
+      }
+    })
+
+    return () => {
+      active = false
+    }
+  }, [rawCollaborator])
 
   useEffect(() => {
     const previousTitle = document.title

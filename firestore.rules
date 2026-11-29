@@ -1,33 +1,257 @@
 rules_version = '2';
 
-// Each signed-in user can only touch their own subtree:
-//   users/{uid}
-//   users/{uid}/accounts/{accountId}
-//   users/{uid}/trades/{tradeId}
-//   users/{uid}/notes/{noteId}
+// Traders Area Firestore Security Rules
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSha256Hex(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 254 &&
+        email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidCollaborator(data, slugKey) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'slug',
+          'slugKey',
+          'dashboardKey',
+          'dashboardKeyHash',
+          'ownerUid',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'name',
+          'slug',
+          'slugKey',
+          'handle',
+          'dashboardKey',
+          'dashboardKeyHash',
+          'ownerUid',
+          'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 64 && data.slug.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.slugKey is string && data.slugKey == slugKey && data.slugKey.size() >= 1 && data.slugKey.size() <= 64 && data.slugKey.matches('^[a-z0-9_\\-]+$') &&
+        (!('handle' in data) || (data.handle is string && data.handle.size() <= 80)) &&
+        data.dashboardKey is string && data.dashboardKey.size() >= 6 && data.dashboardKey.size() <= 64 && data.dashboardKey.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidSha256Hex(data.dashboardKeyHash) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidCollaboratorLink(data, slugKey) {
+      return data.keys().hasAll(['name', 'slug', 'slugKey', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'slug', 'slugKey', 'ownerUid', 'createdAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 64 && data.slug.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.slugKey is string && data.slugKey == slugKey && data.slugKey.size() >= 1 && data.slugKey.size() <= 64 && data.slugKey.matches('^[a-z0-9_\\-]+$') &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidCollaboratorPortal(data) {
+      return data.keys().hasAll(['name', 'slug', 'slugKey', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'slug', 'slugKey', 'handle', 'ownerUid', 'createdAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 64 && data.slug.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.slugKey is string && data.slugKey.size() >= 1 && data.slugKey.size() <= 64 && data.slugKey.matches('^[a-z0-9_\\-]+$') &&
+        (!('handle' in data) || (data.handle is string && data.handle.size() <= 80)) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidPortalEntry(data, portalHash, entryId) {
+      return data.keys().hasAll([
+          'id',
+          'portalHash',
+          'email',
+          'collaboratorSlug',
+          'collaboratorName',
+          'referralPath',
+          'ownerUid',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'portalHash',
+          'email',
+          'collaboratorSlug',
+          'collaboratorName',
+          'referralPath',
+          'ownerUid',
+          'createdAt'
+        ]) &&
+        isValidId(data.id) && data.id == entryId &&
+        isValidSha256Hex(data.portalHash) && data.portalHash == portalHash &&
+        isValidEmail(data.email) &&
+        data.collaboratorSlug is string && data.collaboratorSlug.size() >= 1 && data.collaboratorSlug.size() <= 64 &&
+        data.collaboratorName is string && data.collaboratorName.size() >= 1 && data.collaboratorName.size() <= 80 &&
+        data.referralPath is string && data.referralPath.size() >= 1 && data.referralPath.size() <= 160 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidCollaboratorSignup(data, signupId) {
+      return data.keys().hasAll([
+          'id',
+          'email',
+          'collaboratorSlug',
+          'collaboratorSlugKey',
+          'collaboratorName',
+          'referralPath',
+          'ownerUid',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'email',
+          'collaboratorSlug',
+          'collaboratorSlugKey',
+          'collaboratorName',
+          'referralPath',
+          'ownerUid',
+          'createdAt'
+        ]) &&
+        isValidId(data.id) && data.id == signupId &&
+        isValidEmail(data.email) &&
+        data.collaboratorSlug is string && data.collaboratorSlug.size() >= 1 && data.collaboratorSlug.size() <= 64 &&
+        data.collaboratorSlugKey is string && data.collaboratorSlugKey.size() >= 1 && data.collaboratorSlugKey.size() <= 64 && data.collaboratorSlugKey.matches('^[a-z0-9_\\-]+$') &&
+        data.collaboratorName is string && data.collaboratorName.size() >= 1 && data.collaboratorName.size() <= 80 &&
+        data.referralPath is string && data.referralPath.size() >= 1 && data.referralPath.size() <= 160 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    // Per-user private trading workspace
     match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if isSignedIn() && request.auth.uid == uid;
 
       match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
+        allow read, write: if isSignedIn() && request.auth.uid == uid;
       }
     }
 
-    // Public waitlist: anyone can join once per email (updates disallowed), only signed-in users can read.
+    // Public general waitlist: anyone can join once per email (updates disallowed), only signed-in owners can read.
     match /waitlist/{email} {
-      allow create: if request.resource.data.keys().hasAll(['email', 'createdAt']) &&
-        request.resource.data.keys().hasOnly(['email', 'createdAt', 'source']) &&
-        request.resource.data.email is string &&
-        request.resource.data.email.size() >= 5 &&
-        request.resource.data.email.size() <= 254 &&
-        request.resource.data.email == email &&
-        request.resource.data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
-        request.resource.data.createdAt is string &&
-        request.resource.data.createdAt.size() <= 64 &&
-        (!('source' in request.resource.data) || (request.resource.data.source is string && request.resource.data.source.size() <= 32));
-      allow read: if request.auth != null;
+      allow create: if incoming().keys().hasAll(['email', 'createdAt']) &&
+        incoming().keys().hasOnly(['email', 'createdAt', 'source']) &&
+        isValidEmail(incoming().email) &&
+        incoming().email == email &&
+        incoming().createdAt is string &&
+        incoming().createdAt.size() <= 64 &&
+        (!('source' in incoming()) || (incoming().source is string && incoming().source.size() <= 32));
+      allow read: if isSignedIn();
+    }
+
+    // Owner-managed collaborator directory (keeps dashboardKey private to the owner)
+    match /collaborators/{slugKey} {
+      allow get: if isSignedIn() && isValidId(slugKey) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isValidId(slugKey) &&
+        isValidCollaborator(incoming(), slugKey) &&
+        incoming().ownerUid == request.auth.uid;
+      allow update: if isSignedIn() &&
+        isValidId(slugKey) &&
+        isValidCollaborator(incoming(), slugKey) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn() && isValidId(slugKey) && existing().ownerUid == request.auth.uid;
+    }
+
+    // Public non-PII collaborator link lookup (resolves display name & ownerUid for attribution)
+    match /collaborator_links/{slugKey} {
+      allow get: if isValidId(slugKey);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidId(slugKey) &&
+        isValidCollaboratorLink(incoming(), slugKey) &&
+        incoming().ownerUid == request.auth.uid;
+      allow update: if isSignedIn() &&
+        isValidId(slugKey) &&
+        isValidCollaboratorLink(incoming(), slugKey) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn() && isValidId(slugKey) && existing().ownerUid == request.auth.uid;
+    }
+
+    // Private partner portal gated behind the unguessable SHA-256 hash of dashboardKey
+    match /collaborator_portals/{dashboardKeyHash} {
+      allow get: if isValidSha256Hex(dashboardKeyHash);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidSha256Hex(dashboardKeyHash) &&
+        isValidCollaboratorPortal(incoming()) &&
+        incoming().ownerUid == request.auth.uid;
+      allow update: if isSignedIn() &&
+        isValidSha256Hex(dashboardKeyHash) &&
+        isValidCollaboratorPortal(incoming()) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn() &&
+        isValidSha256Hex(dashboardKeyHash) &&
+        existing().ownerUid == request.auth.uid;
+
+      match /entries/{entryId} {
+        allow get: if isValidSha256Hex(dashboardKeyHash) &&
+          isValidId(entryId) &&
+          exists(/databases/$(database)/documents/collaborator_portals/$(dashboardKeyHash));
+        allow list: if isValidSha256Hex(dashboardKeyHash) &&
+          existing().portalHash == dashboardKeyHash;
+        allow create: if isSignedIn() &&
+          isValidSha256Hex(dashboardKeyHash) &&
+          isValidId(entryId) &&
+          isValidPortalEntry(incoming(), dashboardKeyHash, entryId) &&
+          get(/databases/$(database)/documents/collaborator_portals/$(dashboardKeyHash)).data.ownerUid == request.auth.uid &&
+          incoming().ownerUid == request.auth.uid;
+        allow update, delete: if isSignedIn() &&
+          isValidSha256Hex(dashboardKeyHash) &&
+          isValidId(entryId) &&
+          existing().ownerUid == request.auth.uid;
+      }
+    }
+
+    // Collaborator waitlist signups (public create verified against collaborator_links, owner-only read)
+    match /collaborator_signups/{signupId} {
+      allow get: if isSignedIn() && isValidId(signupId) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(signupId) &&
+        isValidCollaboratorSignup(incoming(), signupId) &&
+        exists(/databases/$(database)/documents/collaborator_links/$(incoming().collaboratorSlugKey)) &&
+        get(/databases/$(database)/documents/collaborator_links/$(incoming().collaboratorSlugKey)).data.ownerUid == incoming().ownerUid;
+      allow update, delete: if false;
     }
   }
 }

@@ -36,6 +36,7 @@ import {
   fetchCollaboratorsDirectory,
   loadCollaborators,
   subscribeCollaboratorUpdates,
+  subscribeOwnerCollaboratorSignups,
   type CollaboratorRecord,
 } from '@/lib/collaborators'
 import { cn } from '@/lib/cn'
@@ -119,6 +120,11 @@ export function AdminDashboardPage() {
       const result = await fetchCollaboratorsDirectory()
       setCollaborators(result.collaborators)
       setSignupCounts(result.counts)
+      setCollabError('')
+    } catch (error) {
+      setCollabError(
+        error instanceof Error ? error.message : 'Could not load collaborators directory.',
+      )
     } finally {
       setCollabLoading(false)
     }
@@ -130,9 +136,16 @@ export function AdminDashboardPage() {
   }, [loadWaitlist, loadCollaboratorsDirectory])
 
   useEffect(() => {
-    return subscribeCollaboratorUpdates(() => {
+    const unsubLocal = subscribeCollaboratorUpdates(() => {
       void loadCollaboratorsDirectory()
     })
+    const unsubRemote = subscribeOwnerCollaboratorSignups(() => {
+      void loadCollaboratorsDirectory()
+    })
+    return () => {
+      unsubLocal()
+      unsubRemote()
+    }
   }, [loadCollaboratorsDirectory])
 
   const filteredWaitlist = useMemo(() => {
@@ -225,12 +238,20 @@ export function AdminDashboardPage() {
   }
 
   const handleRemoveCollaborator = async (record: CollaboratorRecord) => {
-    const next = await deleteCollaboratorRemote(record.id, collaborators)
-    setCollaborators(next)
-    if (lastCreated?.id === record.id) {
-      setLastCreated(null)
+    try {
+      const next = await deleteCollaboratorRemote(record.id, collaborators)
+      setCollaborators(next)
+      if (lastCreated?.id === record.id) {
+        setLastCreated(null)
+      }
+      showToast('Collaborator removed', `${record.name} was removed from this list.`, 'info')
+    } catch (error) {
+      showToast(
+        'Remove failed',
+        error instanceof Error ? error.message : 'Could not remove collaborator.',
+        'error',
+      )
     }
-    showToast('Collaborator removed', `${record.name} was removed from this list.`, 'info')
   }
 
   const handleExportCollaborators = () => {

@@ -829,25 +829,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       setAccounts((previous) =>
-        previous.map((item) => {
-          if (item.id !== id) return item
-          const nextOfficial = rulesFor(item.type, nextStage) ?? item.rules
-          const mergedRules: Rules = {
-            ...nextOfficial,
-            ...(item.rules.personalMaxLossPerDay ? { personalMaxLossPerDay: item.rules.personalMaxLossPerDay } : {}),
-            ...(item.rules.personalMaxProfitPerDay ? { personalMaxProfitPerDay: item.rules.personalMaxProfitPerDay } : {}),
-            ...(item.rules.personalMaxTradesPerDay ? { personalMaxTradesPerDay: item.rules.personalMaxTradesPerDay } : {}),
-          }
-          return {
-            ...item,
-            stage: nextStage,
-            size: nextBalance,
-            startingBalance: nextBalance,
-            rules: mergedRules,
-            phaseStartedAt: cutoff || item.phaseStartedAt,
-            phaseHistory: [...effectivePhaseHistory(item), completedPhase],
-          }
-        }),
+        previous.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                stage: nextStage,
+                size: nextBalance,
+                startingBalance: nextBalance,
+                rules: rulesFor(item.type, nextStage) ?? item.rules,
+                phaseStartedAt: cutoff || item.phaseStartedAt,
+                phaseHistory: [...effectivePhaseHistory(item), completedPhase],
+              }
+            : item,
+        ),
       )
       setActiveAccountId(id)
       showToast(

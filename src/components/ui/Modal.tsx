@@ -47,13 +47,7 @@ export function Modal({
     }, 60)
 
     const onKeyDown = (event: KeyboardEvent) => {
-      const myLayer = panelRef.current?.closest('.modal-layer')
-      const layers = document.querySelectorAll('.modal-layer')
-      const isTopLayer = !myLayer || layers.length <= 1 || layers[layers.length - 1] === myLayer
-      if (!isTopLayer) return
-
       if (event.key === 'Escape') {
-        if (document.querySelector('.day-img-lightbox')) return
         event.preventDefault()
         onClose()
         return
@@ -80,9 +74,7 @@ export function Modal({
 
     document.addEventListener('keydown', onKeyDown)
     return () => {
-      if (document.querySelectorAll('.modal-layer').length <= 1) {
-        document.body.style.overflow = previousOverflow
-      }
+      document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', onKeyDown)
       window.clearTimeout(timer)
     }

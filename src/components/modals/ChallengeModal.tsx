@@ -74,17 +74,6 @@ function rulesEqual(a: Rules, b: Rules): boolean {
   )
 }
 
-function personalRulesPatch(rules: Rules): Partial<Rules> {
-  const loss = Math.max(0, Number(rules.personalMaxLossPerDay) || 0)
-  const profit = Math.max(0, Number(rules.personalMaxProfitPerDay) || 0)
-  const trades = Math.max(0, Math.round(Number(rules.personalMaxTradesPerDay) || 0))
-  return {
-    ...(loss > 0 ? { personalMaxLossPerDay: loss } : {}),
-    ...(profit > 0 ? { personalMaxProfitPerDay: profit } : {}),
-    ...(trades > 0 ? { personalMaxTradesPerDay: trades } : {}),
-  }
-}
-
 function stepSubLabel(type: AccountType, item: Stage): string {
   const preset = rulesFor(type, item)
   if (!preset) return ''
@@ -171,11 +160,6 @@ export function ChallengeModal() {
   const maxLossAmount = balance * (maxPct / 100)
   const floorEquity = Math.max(0, balance - maxLossAmount)
 
-  const personalLossPerDay = Math.max(0, Number(rules.personalMaxLossPerDay) || 0)
-  const personalProfitPerDay = Math.max(0, Number(rules.personalMaxProfitPerDay) || 0)
-  const personalMaxTrades = Math.max(0, Math.round(Number(rules.personalMaxTradesPerDay) || 0))
-  const hasPersonalRules = personalLossPerDay > 0 || personalProfitPerDay > 0 || personalMaxTrades > 0
-
   const officialPreset = presetFor(type, stage)
   const isCustomRules = !rulesEqual(rules, officialPreset)
 
@@ -203,27 +187,17 @@ export function ChallengeModal() {
       setSize(nextSizes[0])
     }
     setStage(nextStage)
-    setRules((previous) => ({ ...presetFor(next, nextStage), ...personalRulesPatch(previous) }))
+    setRules(presetFor(next, nextStage))
   }
 
   const chooseStage = (next: Stage) => {
     setStage(next)
-    setRules((previous) => ({ ...presetFor(type, next), ...personalRulesPatch(previous) }))
+    setRules(presetFor(type, next))
   }
 
   const updateRule = (key: keyof Rules, raw: string) => {
     const value = raw === '' ? 0 : Math.max(0, Number(raw) || 0)
     setRules((previous) => ({ ...previous, [key]: value }))
-  }
-
-  const clearPersonalRules = () => {
-    setRules((previous) => {
-      const next = { ...previous }
-      delete next.personalMaxLossPerDay
-      delete next.personalMaxProfitPerDay
-      delete next.personalMaxTradesPerDay
-      return next
-    })
   }
 
   const submit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -238,12 +212,9 @@ export function ChallengeModal() {
     }
     setNameError('')
 
-    const normalizedRules: Rules = {
-      ...(funded
-        ? { target: 0, daily: dailyPct, max: maxPct, days: 0 }
-        : { target: targetPct, daily: dailyPct, max: maxPct, days: minDays }),
-      ...personalRulesPatch(rules),
-    }
+    const normalizedRules: Rules = funded
+      ? { target: 0, daily: dailyPct, max: maxPct, days: 0 }
+      : { target: targetPct, daily: dailyPct, max: maxPct, days: minDays }
 
     if (editingAccount) {
       setSubmitting(true)
@@ -451,82 +422,6 @@ export function ChallengeModal() {
                 </div>
               )}
             </section>
-
-            <section className="challenge-block">
-              <div className="challenge-section-head">
-                <span className="field-label">Personal daily rules</span>
-                {hasPersonalRules ? (
-                  <button
-                    type="button"
-                    className="challenge-reset-btn"
-                    onClick={clearPersonalRules}
-                  >
-                    <RotateCcw size={11} />
-                    <span>Clear rules</span>
-                  </button>
-                ) : (
-                  <span className="challenge-meta-note">Optional · 0 = Off</span>
-                )}
-              </div>
-
-              <div className="broker-rules-grid">
-                <label className="rule-field">
-                  <span className="rule-field-label">Max loss / day</span>
-                  <span className="rule-box">
-                    <input
-                      className="input num"
-                      type="number"
-                      min="0"
-                      step="any"
-                      placeholder="0"
-                      value={personalLossPerDay || ''}
-                      onChange={(event) => updateRule('personalMaxLossPerDay', event.target.value)}
-                    />
-                    <span className="rule-suffix">USD</span>
-                  </span>
-                </label>
-
-                <label className="rule-field">
-                  <span className="rule-field-label">Max profit / day</span>
-                  <span className="rule-box">
-                    <input
-                      className="input num"
-                      type="number"
-                      min="0"
-                      step="any"
-                      placeholder="0"
-                      value={personalProfitPerDay || ''}
-                      onChange={(event) => updateRule('personalMaxProfitPerDay', event.target.value)}
-                    />
-                    <span className="rule-suffix">USD</span>
-                  </span>
-                </label>
-
-                <label className="rule-field">
-                  <span className="rule-field-label">Max trades / day</span>
-                  <span className="rule-box">
-                    <input
-                      className="input num"
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="0"
-                      value={personalMaxTrades || ''}
-                      onChange={(event) =>
-                        updateRule(
-                          'personalMaxTradesPerDay',
-                          String(Math.max(0, Math.round(Number(event.target.value) || 0))),
-                        )
-                      }
-                    />
-                    <span className="rule-suffix">trades</span>
-                  </span>
-                </label>
-              </div>
-              <p className="challenge-hint">
-                Personal discipline caps tracked every session alongside the firm’s official rules.
-              </p>
-            </section>
           </div>
 
           {/* Right column: live specification + editable rules */}
@@ -591,9 +486,7 @@ export function ChallengeModal() {
                   <button
                     type="button"
                     className="challenge-reset-btn"
-                    onClick={() =>
-                      setRules((previous) => ({ ...officialPreset, ...personalRulesPatch(previous) }))
-                    }
+                    onClick={() => setRules(officialPreset)}
                   >
                     <RotateCcw size={11} />
                     <span>Reset preset</span>
@@ -730,24 +623,6 @@ export function ChallengeModal() {
                   ) : (
                     <b>
                       {minDays} profitable {minDays === 1 ? 'day' : 'days'}
-                    </b>
-                  )}
-                </dd>
-              </div>
-              <div className="blueprint-row">
-                <dt>Personal daily cap</dt>
-                <dd className="num">
-                  {!hasPersonalRules ? (
-                    <span className="is-none">Off</span>
-                  ) : (
-                    <b>
-                      {[
-                        personalLossPerDay > 0 ? `−${formatUsd2(personalLossPerDay)}` : null,
-                        personalProfitPerDay > 0 ? `+${formatUsd2(personalProfitPerDay)}` : null,
-                        personalMaxTrades > 0 ? `${personalMaxTrades}t` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
                     </b>
                   )}
                 </dd>

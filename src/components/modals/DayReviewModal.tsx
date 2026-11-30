@@ -20,7 +20,6 @@ import { formatLongDate, formatNumericDate, dayName } from '@/lib/dates'
 import { formatPrice, plainPercent, signedMoney } from '@/lib/format'
 import { noteSavedLabel } from '@/lib/notes'
 import { getCachedNoteImages, loadNoteImages } from '@/lib/cloud'
-import { compressChartImage } from '@/lib/imageUtils'
 import { useAuth } from '@/store/AuthProvider'
 import { cn } from '@/lib/cn'
 
@@ -136,21 +135,61 @@ export function DayReviewModal() {
     return () => window.clearTimeout(timer)
   }, [editing])
 
-  const processImageFile = async (file: File) => {
-    try {
-      const compressed = await compressChartImage(file)
-      setImages((prev) => {
-        const updated = [...prev, compressed]
-        if (!editing && activeAccount && dayReview) {
-          saveNote(activeAccount.id, dayReview.date, draft, updated)
-        }
-        return updated
-      })
-      showToast('Chart attached', 'Screenshot added to this session note.', 'success')
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to attach screenshot.'
-      showToast('Screenshot unavailable', message, message.includes('1 MB') ? 'error' : 'info')
+  // Process & compress screenshot attachments (max 1100px, 72% quality).
+  // Screenshots are stored as individual Firestore docs, so keep each one small.
+  const processImageFile = (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      showToast('Invalid file', 'Please select an image file (PNG, JPG, WebP).', 'info')
+      return
     }
+    const reader = new FileReader()
+    reader.onload = (e) => {
+      const src = e.target?.result as string
+      if (!src) return
+
+      const img = new Image()
+      img.onload = () => {
+        const MAX_DIM = 1100
+        let { width, height } = img
+        if (width > MAX_DIM || height > MAX_DIM) {
+          if (width > height) {
+            height = Math.round((height * MAX_DIM) / width)
+            width = MAX_DIM
+          } else {
+            width = Math.round((width * MAX_DIM) / height)
+            height = MAX_DIM
+          }
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return
+        ctx.drawImage(img, 0, 0, width, height)
+        let compressed = canvas.toDataURL('image/jpeg', 0.72)
+        if (compressed.length > 900_000) {
+          compressed = canvas.toDataURL('image/jpeg', 0.55)
+        }
+        if (compressed.length > 940_000) {
+          showToast(
+            'Screenshot too large',
+            'Try cropping the chart before attaching it. Each image must stay under 1 MB.',
+            'error',
+          )
+          return
+        }
+        setImages((prev) => {
+          const updated = [...prev, compressed]
+          if (!editing && activeAccount && dayReview) {
+            saveNote(activeAccount.id, dayReview.date, draft, updated)
+          }
+          return updated
+        })
+        showToast('Chart attached', 'Screenshot added to this session note.', 'success')
+      }
+      img.src = src
+    }
+    reader.readAsDataURL(file)
   }
 
   // Clipboard paste listener: ⌘V / Ctrl+V to attach screenshots instantly

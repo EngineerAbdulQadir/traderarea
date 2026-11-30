@@ -20,6 +20,9 @@ export interface Rules {
   daily: number
   max: number
   days: number
+  personalMaxLossPerDay?: number
+  personalMaxProfitPerDay?: number
+  personalMaxTradesPerDay?: number
 }
 
 export interface PhaseRecord {

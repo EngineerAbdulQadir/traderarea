@@ -538,6 +538,71 @@ export function evaluateAccount(account: Account, stats: Stats): AccountEvaluati
   }
 }
 
+export interface PersonalDailyStatus {
+  hasRules: boolean
+  date: string
+  todayPnl: number
+  todayTrades: number
+  maxLossPerDay: number
+  maxProfitPerDay: number
+  maxTradesPerDay: number
+  lossUsed: number
+  lossBreached: boolean
+  profitEarned: number
+  profitHit: boolean
+  tradesReached: boolean
+  stopReasons: string[]
+}
+
+export function evaluatePersonalDailyRules(
+  account: Account | null | undefined,
+  trades: Trade[],
+  dateIso: string = todayISO(),
+): PersonalDailyStatus {
+  const rules = account?.rules
+  const maxLossPerDay = Math.max(0, Number(rules?.personalMaxLossPerDay) || 0)
+  const maxProfitPerDay = Math.max(0, Number(rules?.personalMaxProfitPerDay) || 0)
+  const maxTradesPerDay = Math.max(0, Math.round(Number(rules?.personalMaxTradesPerDay) || 0))
+  const hasRules = maxLossPerDay > 0 || maxProfitPerDay > 0 || maxTradesPerDay > 0
+
+  const dayTrades = trades.filter((trade) => trade.date === dateIso)
+  const todayPnl = dayTrades.reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0)
+  const todayTrades = dayTrades.length
+  const lossUsed = Math.max(0, -todayPnl)
+  const profitEarned = Math.max(0, todayPnl)
+
+  const lossBreached = maxLossPerDay > 0 && lossUsed + 1e-9 >= maxLossPerDay
+  const profitHit = maxProfitPerDay > 0 && profitEarned + 1e-9 >= maxProfitPerDay
+  const tradesReached = maxTradesPerDay > 0 && todayTrades >= maxTradesPerDay
+
+  const stopReasons: string[] = []
+  if (lossBreached) {
+    stopReasons.push(`Max loss per day reached (${formatUsd2(lossUsed)} / ${formatUsd2(maxLossPerDay)})`)
+  }
+  if (profitHit) {
+    stopReasons.push(`Max profit per day reached (${formatUsd2(profitEarned)} / ${formatUsd2(maxProfitPerDay)})`)
+  }
+  if (tradesReached) {
+    stopReasons.push(`Max trades per day reached (${todayTrades} / ${maxTradesPerDay})`)
+  }
+
+  return {
+    hasRules,
+    date: dateIso,
+    todayPnl,
+    todayTrades,
+    maxLossPerDay,
+    maxProfitPerDay,
+    maxTradesPerDay,
+    lossUsed,
+    lossBreached,
+    profitEarned,
+    profitHit,
+    tradesReached,
+    stopReasons,
+  }
+}
+
 export function buildRules(
   account: Account,
   stats: Stats,
@@ -615,6 +680,52 @@ export function buildRules(
     })
   }
 
+  const personal = evaluatePersonalDailyRules(account, stats.trades)
+  if (personal.maxLossPerDay > 0) {
+    const used = personal.lossUsed / personal.maxLossPerDay
+    rows.push({
+      name: 'Personal max loss / day',
+      tone: ruleTone(used),
+      value: formatUsd2(personal.lossUsed),
+      limit: `/ ${formatUsd2(personal.maxLossPerDay)}`,
+      pct: used * 100,
+      left: personal.lossBreached
+        ? 'Daily loss cap reached — pause today'
+        : `${formatUsd2(Math.max(0, personal.maxLossPerDay - personal.lossUsed))} remaining today`,
+      right: `${Math.min(100, used * 100).toFixed(0)}%`,
+    })
+  }
+
+  if (personal.maxProfitPerDay > 0) {
+    const progress = personal.profitEarned / personal.maxProfitPerDay
+    rows.push({
+      name: 'Personal max profit / day',
+      tone: personal.profitHit ? 'is-done' : 'is-info',
+      value: formatUsd2(personal.profitEarned),
+      limit: `/ ${formatUsd2(personal.maxProfitPerDay)}`,
+      pct: progress * 100,
+      left: personal.profitHit
+        ? 'Daily profit goal reached — protect gains'
+        : `${formatUsd2(Math.max(0, personal.maxProfitPerDay - personal.profitEarned))} to daily goal`,
+      right: `${Math.min(100, progress * 100).toFixed(0)}%`,
+    })
+  }
+
+  if (personal.maxTradesPerDay > 0) {
+    const used = personal.todayTrades / personal.maxTradesPerDay
+    rows.push({
+      name: 'Personal max trades / day',
+      tone: personal.tradesReached ? 'is-danger' : used >= 0.75 ? 'is-warn' : 'is-ok',
+      value: String(personal.todayTrades),
+      limit: `/ ${personal.maxTradesPerDay} trades`,
+      pct: used * 100,
+      left: personal.tradesReached
+        ? 'Daily trade cap reached — stop trading today'
+        : `${Math.max(0, personal.maxTradesPerDay - personal.todayTrades)} trade${personal.maxTradesPerDay - personal.todayTrades === 1 ? '' : 's'} left today`,
+      right: `${Math.min(100, used * 100).toFixed(0)}%`,
+    })
+  }
+
   let status = isBroker ? (rows.length ? 'Within limits' : 'No guardrails') : 'On track'
   let tone: 'ok' | 'warn' | 'danger' | 'done' = 'ok'
   if (evaluation.status === 'breached') {
@@ -622,6 +733,12 @@ export function buildRules(
     tone = 'danger'
   } else if (evaluation.status === 'passed') {
     status = isBroker ? 'Goal reached' : 'Passed'
+    tone = 'done'
+  } else if (personal.lossBreached || personal.tradesReached) {
+    status = 'Daily limit reached'
+    tone = 'warn'
+  } else if (personal.profitHit) {
+    status = 'Daily goal hit'
     tone = 'done'
   } else if (worstUsed >= 0.7) {
     status = 'Close to limit'

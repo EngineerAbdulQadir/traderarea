@@ -14,7 +14,7 @@ const PAGE_META: Record<string, { title: string; group: string }> = {
   '/': { title: 'Metrics', group: 'Analytics' },
   '/metrics': { title: 'Metrics', group: 'Analytics' },
   '/journal': { title: 'Journal', group: 'Journal' },
-  '/replay': { title: 'Replay', group: 'Review' },
+  '/news': { title: 'News', group: 'Market' },
   '/firms': { title: 'Firms', group: 'Workspace' },
   '/brokers': { title: 'Brokers', group: 'Workspace' },
   '/accounts': { title: 'Firms', group: 'Workspace' },

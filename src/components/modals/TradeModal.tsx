@@ -6,6 +6,7 @@ import { useApp } from '@/store/AppStore'
 import { signedMoney } from '@/lib/format'
 import { todayISO } from '@/lib/dates'
 import { accountStageLabel, titleFor } from '@/lib/accounts'
+import { evaluatePersonalDailyRules } from '@/lib/stats'
 import type { Side, Trade } from '@/lib/types'
 import { cn } from '@/lib/cn'
 
@@ -100,6 +101,7 @@ export function TradeModal() {
     brokerAccounts,
     allAccounts,
     activeAccount,
+    getTradesForAccount,
     isDemo,
     saveTrade,
     deleteTrade,
@@ -123,6 +125,10 @@ export function TradeModal() {
   }, [tradeEditor, activeAccount?.id, allAccounts])
 
   const currentAccount = allAccounts.find((account) => account.id === form.accountId) ?? null
+  const personalDaily =
+    !editing && currentAccount && /^\d{4}-\d{2}-\d{2}$/.test(form.date)
+      ? evaluatePersonalDailyRules(currentAccount, getTradesForAccount(currentAccount), form.date)
+      : null
 
   const handleClose = useCallback(() => {
     setConfirmDelete(false)
@@ -266,6 +272,16 @@ export function TradeModal() {
               <span>
                 This account is showing sample data. Saving your first trade replaces the sample journal with your
                 real entries.
+              </span>
+            </div>
+          )}
+
+          {personalDaily && personalDaily.stopReasons.length > 0 && (
+            <div className="form-error" role="status">
+              <CircleAlert size={13} />
+              <span>
+                Personal daily rule reached for {form.date === todayISO() ? 'today' : form.date}:{' '}
+                {personalDaily.stopReasons.join(' · ')}.
               </span>
             </div>
           )}

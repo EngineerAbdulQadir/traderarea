@@ -21,57 +21,15 @@ import {
 } from '@/lib/collaborators'
 
 type Status = 'idle' | 'loading' | 'success' | 'error'
-type ChartMode = 'equity' | 'replay'
 type HorizonRange = '30d' | '90d'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1]
 
-interface CandleBar {
-  x: number
-  wickTop: number
-  wickBottom: number
-  bodyTop: number
-  bodyHeight: number
-  bull: boolean
-}
-
-const REPLAY_CANDLES: Record<HorizonRange, CandleBar[]> = {
-  '30d': [
-    { x: 18, wickTop: 58, wickBottom: 88, bodyTop: 64, bodyHeight: 16, bull: false },
-    { x: 46, wickTop: 62, wickBottom: 92, bodyTop: 68, bodyHeight: 14, bull: false },
-    { x: 74, wickTop: 52, wickBottom: 82, bodyTop: 58, bodyHeight: 16, bull: true },
-    { x: 102, wickTop: 48, wickBottom: 74, bodyTop: 52, bodyHeight: 15, bull: true },
-    { x: 130, wickTop: 52, wickBottom: 76, bodyTop: 56, bodyHeight: 12, bull: false },
-    { x: 158, wickTop: 40, wickBottom: 68, bodyTop: 44, bodyHeight: 18, bull: true },
-    { x: 186, wickTop: 32, wickBottom: 58, bodyTop: 38, bodyHeight: 14, bull: true },
-    { x: 214, wickTop: 36, wickBottom: 60, bodyTop: 40, bodyHeight: 13, bull: false },
-    { x: 242, wickTop: 24, wickBottom: 50, bodyTop: 28, bodyHeight: 16, bull: true },
-    { x: 270, wickTop: 18, wickBottom: 42, bodyTop: 22, bodyHeight: 15, bull: true },
-    { x: 298, wickTop: 22, wickBottom: 44, bodyTop: 26, bodyHeight: 11, bull: false },
-    { x: 326, wickTop: 12, wickBottom: 34, bodyTop: 16, bodyHeight: 14, bull: true },
-  ],
-  '90d': [
-    { x: 18, wickTop: 66, wickBottom: 94, bodyTop: 72, bodyHeight: 14, bull: true },
-    { x: 46, wickTop: 60, wickBottom: 86, bodyTop: 64, bodyHeight: 15, bull: true },
-    { x: 74, wickTop: 64, wickBottom: 90, bodyTop: 68, bodyHeight: 14, bull: false },
-    { x: 102, wickTop: 50, wickBottom: 78, bodyTop: 54, bodyHeight: 18, bull: true },
-    { x: 130, wickTop: 44, wickBottom: 68, bodyTop: 48, bodyHeight: 14, bull: true },
-    { x: 158, wickTop: 46, wickBottom: 70, bodyTop: 50, bodyHeight: 12, bull: false },
-    { x: 186, wickTop: 34, wickBottom: 60, bodyTop: 38, bodyHeight: 16, bull: true },
-    { x: 214, wickTop: 26, wickBottom: 50, bodyTop: 30, bodyHeight: 15, bull: true },
-    { x: 242, wickTop: 30, wickBottom: 54, bodyTop: 34, bodyHeight: 12, bull: false },
-    { x: 270, wickTop: 18, wickBottom: 42, bodyTop: 22, bodyHeight: 14, bull: true },
-    { x: 298, wickTop: 14, wickBottom: 34, bodyTop: 17, bodyHeight: 12, bull: true },
-    { x: 326, wickTop: 8, wickBottom: 28, bodyTop: 12, bodyHeight: 11, bull: true },
-  ],
-}
-
 const HORIZON_DATA: Record<
   HorizonRange,
   {
     netLabel: string
-    replayLabel: string
     path: string
     areaPath: string
     endY: number
@@ -81,7 +39,6 @@ const HORIZON_DATA: Record<
 > = {
   '30d': {
     netLabel: '+$9,420 · +7.8R',
-    replayLabel: 'NAS100 · M15 Entry',
     path: 'M0 84 L40 76 L80 80 L120 62 L160 66 L200 48 L240 53 L280 34 L320 38 L360 22',
     areaPath:
       'M0 84 L40 76 L80 80 L120 62 L160 66 L200 48 L240 53 L280 34 L320 38 L360 22 L360 104 L0 104 Z',
@@ -96,7 +53,6 @@ const HORIZON_DATA: Record<
   },
   '90d': {
     netLabel: '+$24,840 · +18.4R',
-    replayLabel: 'NAS100 · H1 Structure',
     path: 'M0 88 L32 84 L64 72 L96 77 L132 58 L164 63 L198 44 L234 48 L272 28 L312 32 L360 12',
     areaPath:
       'M0 88 L32 84 L64 72 L96 77 L132 58 L164 63 L198 44 L234 48 L272 28 L312 32 L360 12 L360 104 L0 104 Z',
@@ -155,10 +111,8 @@ export function CollaboratorWaitlistPage() {
   const [status, setStatus] = useState<Status>('idle')
   const [message, setMessage] = useState('')
   const [range, setRange] = useState<HorizonRange>('90d')
-  const [chartMode, setChartMode] = useState<ChartMode>('equity')
 
   const horizon = HORIZON_DATA[range]
-  const candles = REPLAY_CANDLES[range]
   const coBrandLabel = collaboratorName ? `Traders Area × ${collaboratorName}` : null
 
   const submitWaitlist = async (event: FormEvent) => {
@@ -448,34 +402,6 @@ export function CollaboratorWaitlistPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {/* Chart Mode Switch: Curve vs Replay */}
-                  <div
-                    role="tablist"
-                    aria-label="Chart visualization mode"
-                    className="inline-flex items-center gap-0.5 p-0.5 rounded-[8px] border border-[var(--line)] bg-[var(--bg-soft)]"
-                  >
-                    {(
-                      [
-                        { id: 'equity', label: 'Curve' },
-                        { id: 'replay', label: 'Replay' },
-                      ] as const
-                    ).map((item) => {
-                      const active = chartMode === item.id
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setChartMode(item.id)}
-                          className={`cwl-seg-btn ${active ? 'is-active' : ''}`}
-                        >
-                          {item.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-
                   {/* Horizon Switch: 30D vs 90D */}
                   <div
                     role="tablist"
@@ -502,141 +428,59 @@ export function CollaboratorWaitlistPage() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-[var(--line)]">
-                {/* Panel 1: Equity Curve OR Candlestick Replay */}
+                {/* Panel 1: Equity Curve */}
                 <div className="md:col-span-5 p-5">
                   <div className="flex items-center justify-between text-[11.5px]">
-                    <span className="font-medium text-[var(--muted)]">
-                      {chartMode === 'equity' ? 'Net Equity Curve' : 'Trade Replay'}
-                    </span>
+                    <span className="font-medium text-[var(--muted)]">Net Equity Curve</span>
                     <span className="font-['JetBrains_Mono',monospace] tabular-nums text-[var(--pos-text)]">
-                      {chartMode === 'equity' ? horizon.netLabel : horizon.replayLabel}
+                      {horizon.netLabel}
                     </span>
                   </div>
 
                   <div className="mt-4 h-[112px] w-full">
                     <AnimatePresence mode="wait">
-                      {chartMode === 'equity' ? (
-                        <motion.svg
-                          key={`eq-${range}`}
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
-                          transition={{ duration: 0.18 }}
-                          viewBox="0 0 360 104"
-                          className="w-full h-full overflow-visible"
-                          role="img"
-                          aria-label="Illustrative equity growth curve"
-                        >
-                          <defs>
-                            <linearGradient id="finHorizonFill" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor="var(--chart-line)" stopOpacity="0.26" />
-                              <stop offset="100%" stopColor="var(--chart-line)" stopOpacity="0.0" />
-                            </linearGradient>
-                          </defs>
-                          {[24, 56, 88].map((y) => (
-                            <line
-                              key={y}
-                              x1="0"
-                              y1={y}
-                              x2="360"
-                              y2={y}
-                              stroke="var(--chart-grid)"
-                              strokeDasharray="3 4"
-                            />
-                          ))}
-                          <path d={horizon.areaPath} fill="url(#finHorizonFill)" />
-                          <motion.path
-                            d={horizon.path}
-                            fill="none"
-                            stroke="var(--chart-line)"
-                            strokeWidth="2.1"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            initial={{ pathLength: 0.25, opacity: 0.45 }}
-                            animate={{ pathLength: 1, opacity: 1 }}
-                            transition={{ duration: 0.65, ease: EASE }}
-                          />
-                          <circle cx="360" cy={horizon.endY} r="3.5" fill="var(--chart-line)" />
-                        </motion.svg>
-                      ) : (
-                        <motion.svg
-                          key={`candles-${range}`}
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
-                          transition={{ duration: 0.18 }}
-                          viewBox="0 0 350 104"
-                          className="w-full h-full overflow-visible"
-                          role="img"
-                          aria-label="Illustrative candlestick execution replay"
-                        >
-                          {[20, 54, 86].map((y) => (
-                            <line
-                              key={y}
-                              x1="0"
-                              y1={y}
-                              x2="350"
-                              y2={y}
-                              stroke="var(--chart-grid)"
-                              strokeDasharray="3 4"
-                            />
-                          ))}
-                          {/* Target & Entry price levels */}
+                      <motion.svg
+                        key={`eq-${range}`}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.18 }}
+                        viewBox="0 0 360 104"
+                        className="w-full h-full overflow-visible"
+                        role="img"
+                        aria-label="Illustrative equity growth curve"
+                      >
+                        <defs>
+                          <linearGradient id="finHorizonFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="var(--chart-line)" stopOpacity="0.26" />
+                            <stop offset="100%" stopColor="var(--chart-line)" stopOpacity="0.0" />
+                          </linearGradient>
+                        </defs>
+                        {[24, 56, 88].map((y) => (
                           <line
+                            key={y}
                             x1="0"
-                            y1="20"
-                            x2="350"
-                            y2="20"
-                            stroke="var(--pos)"
-                            strokeOpacity="0.45"
-                            strokeDasharray="2 3"
+                            y1={y}
+                            x2="360"
+                            y2={y}
+                            stroke="var(--chart-grid)"
+                            strokeDasharray="3 4"
                           />
-                          <line
-                            x1="0"
-                            y1="62"
-                            x2="350"
-                            y2="62"
-                            stroke="var(--chart-line)"
-                            strokeOpacity="0.55"
-                            strokeDasharray="2 3"
-                          />
-
-                          {candles.map((bar, idx) => {
-                            const color = bar.bull ? 'var(--pos)' : 'var(--chart-negative)'
-                            return (
-                              <motion.g
-                                key={`${range}-${bar.x}`}
-                                initial={{ opacity: 0, y: 4 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ duration: 0.22, delay: idx * 0.018, ease: EASE }}
-                              >
-                                <line
-                                  x1={bar.x + 5}
-                                  y1={bar.wickTop}
-                                  x2={bar.x + 5}
-                                  y2={bar.wickBottom}
-                                  stroke={color}
-                                  strokeWidth="1.25"
-                                  strokeOpacity="0.85"
-                                />
-                                <rect
-                                  x={bar.x}
-                                  y={bar.bodyTop}
-                                  width="10"
-                                  height={bar.bodyHeight}
-                                  rx="1.5"
-                                  fill={color}
-                                  fillOpacity={bar.bull ? 0.9 : 0.78}
-                                />
-                              </motion.g>
-                            )
-                          })}
-
-                          {/* Entry & Exit markers */}
-                          <circle cx="107" cy="62" r="3.5" fill="var(--chart-line)" />
-                          <circle cx="331" cy="20" r="3.5" fill="var(--pos)" />
-                        </motion.svg>
-                      )}
+                        ))}
+                        <path d={horizon.areaPath} fill="url(#finHorizonFill)" />
+                        <motion.path
+                          d={horizon.path}
+                          fill="none"
+                          stroke="var(--chart-line)"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          initial={{ pathLength: 0.25, opacity: 0.45 }}
+                          animate={{ pathLength: 1, opacity: 1 }}
+                          transition={{ duration: 0.65, ease: EASE }}
+                        />
+                        <circle cx="360" cy={horizon.endY} r="3.5" fill="var(--chart-line)" />
+                      </motion.svg>
                     </AnimatePresence>
                   </div>
                 </div>

@@ -4,7 +4,7 @@ import {
   Landmark,
   Building2,
   BarChart3,
-  CirclePlay,
+  Newspaper,
   NotebookPen,
   LogOut,
   Plus,
@@ -114,13 +114,13 @@ export function Sidebar({
               </NavLink>
 
               <NavLink
-                to="/replay"
+                to="/news"
                 className={({ isActive }) => cn('nav-item', isActive && 'active')}
                 onClick={onCloseMobile}
               >
-                <CirclePlay size={16} strokeWidth={1.7} />
-                <span className="nav-label">Replay</span>
-                {collapsed && !isMobile && <span className="nav-tooltip">Replay</span>}
+                <Newspaper size={16} strokeWidth={1.7} />
+                <span className="nav-label">News</span>
+                {collapsed && !isMobile && <span className="nav-tooltip">News</span>}
               </NavLink>
             </div>
           </div>

@@ -9,7 +9,6 @@ import {
   Download,
   ListOrdered,
   PencilLine,
-  Play,
   Plus,
   SearchX,
   SlidersHorizontal,
@@ -391,18 +390,6 @@ export function EntriesPage() {
                         <td><span className={`exec-tag is-${grade.key}`}>{grade.label}</span></td>
                         <td className="r">
                           <span className="entries-row-actions">
-                            <button
-                              className="entry-edit"
-                              type="button"
-                              title="Replay trade"
-                              aria-label={`Replay ${trade.ticker} trade`}
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                navigate(`/replay?trade=${trade.id}`)
-                              }}
-                            >
-                              <Play size={12} />
-                            </button>
                             {trade.manual ? (
                               <button
                                 className="entry-edit"

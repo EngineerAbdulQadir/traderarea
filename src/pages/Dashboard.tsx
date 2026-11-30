@@ -29,7 +29,7 @@ import {
 } from '@/components/charts/MetricsEquityCharts'
 import { usePersistentState } from '@/hooks/usePersistentState'
 import { consumeDashboardRangeReset, STORAGE_KEYS } from '@/lib/persistence'
-import { accountMetaCompact, accountRouteFor, accountStageLabel, titleFor } from '@/lib/accounts'
+import { accountMetaCompact, accountRouteFor, accountStageLabel, isBrokerAccount, titleFor } from '@/lib/accounts'
 import {
   buildRules,
   computeEdgeScore,
@@ -64,6 +64,8 @@ export function DashboardPage() {
     activeIsDemo,
     getAllTradesForAccount,
     openChallenge,
+    openEditChallenge,
+    openEditBrokerAccount,
     openDayReview,
     syncStatus,
     cloudUserId,
@@ -533,11 +535,25 @@ export function DashboardPage() {
             <div className="card-head-copy">
               <span className="card-kicker">Rules</span>
             </div>
-            {rules && (
-              <Badge tone={rules.tone === 'danger' ? 'neg' : rules.tone === 'warn' ? 'warn' : rules.tone === 'done' ? 'pos' : 'accent'} dot>
-                {rules.status}
-              </Badge>
-            )}
+            <div className="flex items-center gap-2">
+              {rules && (
+                <Badge tone={rules.tone === 'danger' ? 'neg' : rules.tone === 'warn' ? 'warn' : rules.tone === 'done' ? 'pos' : 'accent'} dot>
+                  {rules.status}
+                </Badge>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                type="button"
+                onClick={() =>
+                  isBrokerAccount(activeAccount)
+                    ? openEditBrokerAccount(activeAccount)
+                    : openEditChallenge(activeAccount)
+                }
+              >
+                Edit rules
+              </Button>
+            </div>
           </div>
           <div className="rules-list">
             {rules?.rows.length ? (

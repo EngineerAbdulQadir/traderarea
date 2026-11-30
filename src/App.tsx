@@ -26,7 +26,7 @@ import { WaitlistPage } from '@/pages/Waitlist'
 import { CollaboratorWaitlistPage } from '@/pages/CollaboratorWaitlist'
 import { CollaboratorDashboardPage } from '@/pages/CollaboratorDashboard'
 import { AdminDashboardPage } from '@/pages/AdminDashboard'
-import { ReplayPage } from '@/pages/Replay'
+import { NewsPage } from '@/pages/News'
 import { StatsPage } from '@/pages/Stats'
 import { ownerLoginSlug } from '@/lib/access'
 
@@ -103,7 +103,7 @@ export default function App() {
           <Route element={<AppShell />}>
             <Route path="metrics" element={<DashboardPage />} />
             <Route path="journal" element={<JournalPage />} />
-            <Route path="replay" element={<ReplayPage />} />
+            <Route path="news" element={<NewsPage />} />
             <Route path="firms" element={<AccountsPage />} />
             <Route path="brokers" element={<BrokersPage />} />
             <Route path="accounts" element={<Navigate to="/firms" replace />} />

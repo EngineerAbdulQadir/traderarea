@@ -27,8 +27,13 @@ import {
   MetricsDrawdownChart,
   type EquityCurvePoint,
 } from '@/components/charts/MetricsEquityCharts'
-import { usePersistentState } from '@/hooks/usePersistentState'
-import { consumeDashboardRangeReset, STORAGE_KEYS } from '@/lib/persistence'
+import {
+  clearLegacyDashboardRange,
+  consumeDashboardRangeReset,
+  readDashboardCustomRange,
+  writeDashboardCustomRange,
+  type DateRangeSelection,
+} from '@/lib/persistence'
 import { accountMetaCompact, accountRouteFor, accountStageLabel, titleFor } from '@/lib/accounts'
 import {
   buildRules,
@@ -72,30 +77,55 @@ export function DashboardPage() {
     journalRevision,
   } = useApp()
   const navigate = useNavigate()
-  const defaultFrom = useMemo(() => dateToISO(addDays(startOfDay(new Date()), -29)), [])
-  const defaultTo = todayISO()
-  const [storedFrom, setStoredFrom] = usePersistentState(STORAGE_KEYS.dashboardFrom, defaultFrom)
-  const [storedTo, setStoredTo] = usePersistentState(STORAGE_KEYS.dashboardTo, defaultTo)
   const today = todayISO()
-  const from = isValidISODate(storedFrom) ? storedFrom : defaultFrom
-  const to = isValidISODate(storedTo) ? storedTo : defaultTo
+  const rollingFrom = useMemo(() => dateToISO(addDays(startOfDay(new Date()), -29)), [])
+  const [customRange, setCustomRange] = useState<DateRangeSelection | null>(() =>
+    readDashboardCustomRange(),
+  )
+
+  useEffect(() => {
+    clearLegacyDashboardRange()
+  }, [])
+
+  useEffect(() => {
+    writeDashboardCustomRange(customRange)
+  }, [customRange])
+
+  const earliest = useMemo(
+    () =>
+      activeTrades.reduce(
+        (min, trade) => (trade.date && trade.date < min ? trade.date : min),
+        activeAccount?.startDate || rollingFrom,
+      ),
+    [activeTrades, activeAccount?.startDate, rollingFrom],
+  )
+
+  const hasRecentTrades = useMemo(
+    () =>
+      activeTrades.some((trade) => trade.date && trade.date >= rollingFrom && trade.date <= today),
+    [activeTrades, rollingFrom, today],
+  )
+
+  const defaultFrom =
+    activeTrades.length > 0 && !hasRecentTrades && earliest && earliest < rollingFrom
+      ? earliest
+      : rollingFrom
+  const from = customRange && isValidISODate(customRange.from) ? customRange.from : defaultFrom
+  const to = customRange && isValidISODate(customRange.to) ? customRange.to : today
   const rangeTo = to > today ? today : to
   const rangeFrom = from > rangeTo ? rangeTo : from
 
-  // Any journal change (log, edit, delete or import) returns the metrics
-  // range to all time so the new data is included right away.
+  // Any journal change (log, edit, delete or import) widens the metrics
+  // range if needed so the new data is included right away.
   useEffect(() => {
     if (!activeAccount) return
     if (!consumeDashboardRangeReset()) return
-    const earliest = [
-      activeAccount.startDate,
-      ...activeTrades.map((trade) => trade.date),
-    ]
-      .filter(Boolean)
-      .sort()[0]
-    setStoredFrom(earliest || todayISO())
-    setStoredTo(todayISO())
-  }, [journalRevision, activeAccount, activeTrades, setStoredFrom, setStoredTo])
+    if (earliest && earliest < rollingFrom) {
+      setCustomRange({ from: earliest, to: todayISO() })
+    } else {
+      setCustomRange(null)
+    }
+  }, [journalRevision, activeAccount, earliest, rollingFrom])
   // Temporary design-preview switch: /?hero=a|b|c
   const heroVariant = (() => {
     if (typeof window === 'undefined') return 'a'
@@ -217,10 +247,6 @@ export function DashboardPage() {
   const returnPct = starting ? (stats.net / starting) * 100 : 0
 
   const balance = starting + allStats.net
-  const earliest = activeTrades.reduce(
-    (min, trade) => (trade.date && trade.date < min ? trade.date : min),
-    activeAccount.startDate || rangeFrom,
-  )
   const heroMeta = accountMetaCompact(activeAccount)
   const equal = stats.avgLoss === 0
 
@@ -236,8 +262,7 @@ export function DashboardPage() {
               minDate={earliest}
               maxDate={today}
               onChange={(nextFrom, nextTo) => {
-                setStoredFrom(nextFrom)
-                setStoredTo(nextTo)
+                setCustomRange({ from: nextFrom, to: nextTo })
               }}
             />
             <ShareButton

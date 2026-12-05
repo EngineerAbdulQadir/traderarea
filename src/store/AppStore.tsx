@@ -36,6 +36,7 @@ import { getStartingBalance } from '@/lib/stats'
 import { mergeImportedTrades } from '@/lib/trades'
 import { seedDemoNotes } from '@/lib/notes'
 import {
+  clearLegacyDashboardRange,
   isDemoAccount,
   readAccounts,
   readBrokerAccounts,
@@ -51,6 +52,7 @@ import {
   writeBrokerAccounts,
   writeActiveAccountId,
   writeActiveBrokerAccountId,
+  writeDashboardCustomRange,
   writeNotes,
   writeTrades,
 } from '@/lib/persistence'
@@ -505,6 +507,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // Storage may be unavailable in private mode.
         }
       })
+      clearLegacyDashboardRange()
+      writeDashboardCustomRange(null)
       bootstrapDone.current = false
     }
     lastCloudUid.current = cloudUserId

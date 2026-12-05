@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   sidebar: 'ta-ui-sidebar-collapsed',
   dashboardFrom: 'ta-dashboard-from',
   dashboardTo: 'ta-dashboard-to',
+  dashboardCustomRange: 'ta-dashboard-custom-range',
   dashboardRangeReset: 'ta-dashboard-range-reset',
   statsRange: 'ta-stats-range',
   reportPeriod: 'ta-report-period',
@@ -108,6 +109,46 @@ export function consumeDashboardRangeReset(): boolean {
   if (readStorage(STORAGE_KEYS.dashboardRangeReset, '') !== '1') return false
   writeStorage(STORAGE_KEYS.dashboardRangeReset, '')
   return true
+}
+
+export interface DateRangeSelection {
+  from: string
+  to: string
+}
+
+export function clearLegacyDashboardRange(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEYS.dashboardFrom)
+    localStorage.removeItem(STORAGE_KEYS.dashboardTo)
+  } catch {
+    // Storage may be unavailable in private mode.
+  }
+}
+
+export function readDashboardCustomRange(): DateRangeSelection | null {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEYS.dashboardCustomRange)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<DateRangeSelection>
+    if (typeof parsed?.from === 'string' && typeof parsed?.to === 'string') {
+      return { from: parsed.from, to: parsed.to }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function writeDashboardCustomRange(range: DateRangeSelection | null): void {
+  try {
+    if (!range) {
+      sessionStorage.removeItem(STORAGE_KEYS.dashboardCustomRange)
+      return
+    }
+    sessionStorage.setItem(STORAGE_KEYS.dashboardCustomRange, JSON.stringify(range))
+  } catch {
+    // Storage may be unavailable in private mode.
+  }
 }
 
 export function realTradesForAccount(trades: Trade[], accountId: string): Trade[] {

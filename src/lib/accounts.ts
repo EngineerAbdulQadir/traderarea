@@ -137,6 +137,21 @@ export function effectivePhaseHistory(account: Account): PhaseRecord[] {
   ]
 }
 
+export function noteScopeIndex(account: Account, viewingPhaseIndex: number | null = null): number {
+  if (isBrokerAccount(account)) return 0
+  if (viewingPhaseIndex !== null) return Math.max(0, viewingPhaseIndex)
+  return effectivePhaseHistory(account).length
+}
+
+export function noteScopeId(account: Account, viewingPhaseIndex: number | null = null): string {
+  const index = noteScopeIndex(account, viewingPhaseIndex)
+  return index > 0 ? `${account.id}::phase:${index}` : account.id
+}
+
+export function isAccountNoteKey(key: string, accountId: string): boolean {
+  return key === accountId || key.startsWith(`${accountId}::phase:`)
+}
+
 export function newAccountId(): string {
   return `acct_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 }

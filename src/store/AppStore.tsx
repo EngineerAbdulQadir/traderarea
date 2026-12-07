@@ -28,6 +28,8 @@ import {
   tradePhaseKey,
   tradesForPhase,
   createDemoAccount,
+  isAccountNoteKey,
+  noteScopeId,
 } from '@/lib/accounts'
 import { fundedAccountSize, getFirm, rulesFor } from '@/data/firms'
 import { getBroker } from '@/data/brokers'
@@ -148,6 +150,7 @@ interface AppContextValue {
   addDemoAccount: (tone?: 'profitable' | 'loss') => void
   getTradesForAccount: (account: Account) => Trade[]
   getAllTradesForAccount: (account: Account) => Trade[]
+  getNotesForAccountPhase: (account: Account, phaseIndex: number) => Record<string, Note>
   isDemo: (account: Account | null | undefined) => boolean
   saveTrade: (trade: Trade) => void
   importTrades: (trades: Trade[]) => void
@@ -317,9 +320,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const activeIsDemo = useMemo(() => isDemoAccount(trades, activeAccount), [trades, activeAccount])
 
+  const activeNoteScopeId = useMemo(
+    () => (baseAccount ? noteScopeId(baseAccount, viewingPhaseIndex) : ''),
+    [baseAccount, viewingPhaseIndex],
+  )
+
   const activeNotes = useMemo(
-    () => (activeAccount ? notes[activeAccount.id] ?? {} : {}),
-    [notes, activeAccount],
+    () => (activeNoteScopeId ? notes[activeNoteScopeId] ?? {} : {}),
+    [notes, activeNoteScopeId],
   )
 
   const workspaceTrades = useMemo(
@@ -376,17 +384,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [brokerAccounts, activeBrokerAccountId])
 
-  // Seed a small notebook for sample accounts the first time they are opened.
+  // Seed a small notebook for sample accounts on their initial phase the first time they are opened.
   useEffect(() => {
-    if (!activeAccount) return
-    if (notes[activeAccount.id] !== undefined) return
-    const resolved = resolveTrades(trades, activeAccount)
-    const seeded = realTradesForAccount(trades, activeAccount.id).length ? {} : seedDemoNotes(resolved)
+    if (!baseAccount || viewingPhaseIndex !== null) return
+    if (effectivePhaseHistory(baseAccount).length > 0) return
+    if (notes[baseAccount.id] !== undefined) return
+    const resolved = resolveTrades(trades, baseAccount)
+    const seeded = realTradesForAccount(trades, baseAccount.id).length ? {} : seedDemoNotes(resolved)
     setNotes((previous) => {
-      if (previous[activeAccount.id] !== undefined) return previous
-      return { ...previous, [activeAccount.id]: seeded }
+      if (previous[baseAccount.id] !== undefined) return previous
+      return { ...previous, [baseAccount.id]: seeded }
     })
-  }, [activeAccount, trades, notes])
+  }, [baseAccount, viewingPhaseIndex, trades, notes])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -869,7 +878,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       })
       setNotes((previous) => {
         const next = { ...previous }
-        delete next[id]
+        Object.keys(next).forEach((key) => {
+          if (isAccountNoteKey(key, id)) delete next[key]
+        })
         return next
       })
       setTrades((previous) => previous.filter((trade) => trade.accountId !== id))
@@ -1010,7 +1021,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       })
       setNotes((previous) => {
         const next = { ...previous }
-        delete next[id]
+        Object.keys(next).forEach((key) => {
+          if (isAccountNoteKey(key, id)) delete next[key]
+        })
         return next
       })
       setTrades((previous) => previous.filter((trade) => trade.accountId !== id))
@@ -1041,6 +1054,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const getAllTradesForAccount = useCallback(
     (account: Account) => resolveTrades(trades, account),
     [trades],
+  )
+
+  const getNotesForAccountPhase = useCallback(
+    (account: Account, phaseIndex: number) => notes[noteScopeId(account, phaseIndex)] ?? {},
+    [notes],
   )
 
   const isDemo = useCallback(
@@ -1085,24 +1103,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
     requestDashboardRangeReset()
   }, [])
 
-  const saveNote = useCallback((accountId: string, date: string, text: string, images?: string[]) => {
-    setNotes((previous) => {
-      const accountNotes = { ...(previous[accountId] ?? {}) }
-      const trimmed = text.trim()
-      const existing = accountNotes[date]
-      const noteImages = images !== undefined ? images : existing?.images
-      if (trimmed || (noteImages && noteImages.length > 0)) {
-        accountNotes[date] = {
-          text: trimmed,
-          updatedAt: new Date().toISOString(),
-          images: noteImages && noteImages.length > 0 ? noteImages : undefined,
+  const saveNote = useCallback(
+    (accountId: string, date: string, text: string, images?: string[]) => {
+      const targetAccount =
+        baseAccount?.id === accountId
+          ? baseAccount
+          : allAccounts.find((account) => account.id === accountId) ?? null
+      const scopeId = targetAccount
+        ? noteScopeId(
+            targetAccount,
+            baseAccount?.id === accountId ? viewingPhaseIndex : null,
+          )
+        : accountId
+
+      setNotes((previous) => {
+        const accountNotes = { ...(previous[scopeId] ?? {}) }
+        const trimmed = text.trim()
+        const existing = accountNotes[date]
+        const noteImages = images !== undefined ? images : existing?.images
+        if (trimmed || (noteImages && noteImages.length > 0)) {
+          accountNotes[date] = {
+            text: trimmed,
+            updatedAt: new Date().toISOString(),
+            images: noteImages && noteImages.length > 0 ? noteImages : undefined,
+          }
+        } else {
+          delete accountNotes[date]
         }
-      } else {
-        delete accountNotes[date]
-      }
-      return { ...previous, [accountId]: accountNotes }
-    })
-  }, [])
+        return { ...previous, [scopeId]: accountNotes }
+      })
+    },
+    [allAccounts, baseAccount, viewingPhaseIndex],
+  )
 
   const openChallenge = useCallback(() => {
     setCommandOpen(false)
@@ -1178,6 +1210,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addDemoAccount,
       getTradesForAccount,
       getAllTradesForAccount,
+      getNotesForAccountPhase,
       isDemo,
       saveTrade,
       importTrades,
@@ -1243,6 +1276,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addDemoAccount,
       getTradesForAccount,
       getAllTradesForAccount,
+      getNotesForAccountPhase,
       isDemo,
       saveTrade,
       importTrades,

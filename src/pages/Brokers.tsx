@@ -16,7 +16,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { BROKER_TYPE_LABELS } from '@/data/brokers'
 import { titleFor } from '@/lib/accounts'
 import { computeStats, evaluateAccount, getStartingBalance, type AccountEvaluation } from '@/lib/stats'
-import { formatMoney, plainPercent, signedMoney, signedPercent } from '@/lib/format'
+import { formatMoney, formatUsd2, plainPercent, signedMoney, signedPercent } from '@/lib/format'
 import { cn } from '@/lib/cn'
 import type { Account, Stats } from '@/lib/types'
 
@@ -540,7 +540,7 @@ export function BrokersPage() {
                   <div className="acct-equity-block">
                     <span className="acct-eyebrow">Equity</span>
                     <strong className="acct-balance num">
-                      {formatMoney(currentBalance, account.currency)}
+                      {formatUsd2(currentBalance, account.currency)}
                     </strong>
                     <div className="acct-submetrics num">
                       <span

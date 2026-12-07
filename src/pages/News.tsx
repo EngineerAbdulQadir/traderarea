@@ -3,6 +3,7 @@ import { AlertCircle, CalendarDays, RefreshCw, SlidersHorizontal } from 'lucide-
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { PageHeader } from '@/components/ui/PageHeader'
 import { parseISODate } from '@/lib/dates'
 import {
   eventKarachiIsoDate,
@@ -320,30 +321,31 @@ export function NewsPage() {
 
   return (
     <div className="page news-page">
-      <div className="news-top">
-        <Button
-          variant="secondary"
-          size="sm"
-          className="news-action-btn"
-          iconLeft={<RefreshCw size={12} className={loading ? 'animate-spin' : undefined} />}
-          onClick={() => setRefreshTick((t) => t + 1)}
-          disabled={loading}
-        >
-          Refresh
-        </Button>
+      <PageHeader
+        className="page-head--actions-end dashboard-toolbar"
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              iconLeft={<RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />}
+              onClick={() => setRefreshTick((t) => t + 1)}
+              disabled={loading}
+            >
+              Refresh
+            </Button>
 
-        <div className="news-filter-wrap" ref={filterRef}>
-          <Button
-            variant="primary"
-            size="sm"
-            className="news-action-btn"
-            iconLeft={<SlidersHorizontal size={12} />}
-            aria-expanded={filterOpen}
-            aria-haspopup="dialog"
-            onClick={() => setFilterOpen((open) => !open)}
-          >
-            {activeFilterCount > 0 ? `Filter (${activeFilterCount})` : 'Filter'}
-          </Button>
+            <div className="news-filter-wrap" ref={filterRef}>
+              <Button
+                variant="primary"
+                size="sm"
+                iconLeft={<SlidersHorizontal size={14} />}
+                aria-expanded={filterOpen}
+                aria-haspopup="dialog"
+                onClick={() => setFilterOpen((open) => !open)}
+              >
+                {activeFilterCount > 0 ? `Filter (${activeFilterCount})` : 'Filter'}
+              </Button>
 
           {filterOpen && (
             <div className="news-filter-popover" role="dialog" aria-label="Filter news">
@@ -459,7 +461,9 @@ export function NewsPage() {
             </div>
           )}
         </div>
-      </div>
+          </>
+        }
+      />
 
       {error && (
         <div className="news-error-banner" role="alert">

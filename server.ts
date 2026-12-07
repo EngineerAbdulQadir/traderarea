@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express, { type Request, type Response } from 'express'
 import { getMarketNews } from './lib/marketNews.ts'
+import { getMarketStories } from './lib/marketStories.ts'
 import {
   createCollaborator,
   deleteCollaboratorById,
@@ -97,6 +98,18 @@ async function createApp() {
     const to = String(req.query.to ?? '').trim()
 
     const result = await getMarketNews({ from, to })
+
+    if (!result.ok) {
+      res.status(502).json(result)
+      return
+    }
+
+    res.json(result)
+  })
+
+  app.get('/api/stories', async (req: Request, res: Response) => {
+    const refresh = String(req.query.refresh ?? '').trim() === '1'
+    const result = await getMarketStories({ forceRefresh: refresh })
 
     if (!result.ok) {
       res.status(502).json(result)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, CalendarDays, History } from 'lucide-react'
+import { ArrowRight, CalendarDays, History, NotebookPen, PenLine } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { Modal, ModalClose } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
@@ -8,8 +8,8 @@ import { useApp } from '@/store/AppStore'
 import { effectivePhaseHistory, titleFor, tradePhaseKey, tradesForPhase } from '@/lib/accounts'
 import { computeStats, evaluateAccount, getStartingBalance } from '@/lib/stats'
 import { formatNumericDate } from '@/lib/dates'
-import { formatMoney, plainPercent, signedMoney } from '@/lib/format'
-import type { Account, Rules, Stage, Stats, Trade } from '@/lib/types'
+import { formatUsd2, plainPercent, signedMoney, signedPercent } from '@/lib/format'
+import type { Account, Note, Rules, Stage, Stats, Trade } from '@/lib/types'
 import { cn } from '@/lib/cn'
 
 interface PhaseHistoryModalProps {
@@ -24,6 +24,7 @@ interface PhaseView {
   rules: Rules
   trades: Trade[]
   stats: Stats
+  notesCount: number
   status: 'passed' | 'breached' | 'active'
   endedAt: string
   current: boolean
@@ -55,8 +56,14 @@ function clampPct(value: number): number {
   return Math.min(100, Math.max(0, value))
 }
 
+function countPhaseNotes(phaseNotes: Record<string, Note>): number {
+  return Object.values(phaseNotes).filter(
+    (note) => Boolean(note?.text?.trim() || note?.images?.length || note?.imageIds?.length),
+  ).length
+}
+
 export function PhaseHistoryModal({ open, account, onClose }: PhaseHistoryModalProps) {
-  const { getAllTradesForAccount, setViewingPhase } = useApp()
+  const { getAllTradesForAccount, getNotesForAccountPhase, setViewingPhase } = useApp()
   const navigate = useNavigate()
   const [active, setActive] = useState(0)
 
@@ -79,6 +86,7 @@ export function PhaseHistoryModal({ open, account, onClose }: PhaseHistoryModalP
         rules: record.rules,
         trades: phaseTrades,
         stats: computeStats(phaseTrades, record.startingBalance),
+        notesCount: countPhaseNotes(getNotesForAccountPhase(account, index)),
         status: record.status,
         endedAt: record.endedAt,
         current: false,
@@ -94,13 +102,14 @@ export function PhaseHistoryModal({ open, account, onClose }: PhaseHistoryModalP
       rules: account.rules,
       trades: currentTrades,
       stats: currentStats,
+      notesCount: countPhaseNotes(getNotesForAccountPhase(account, history.length)),
       status: evaluation.status,
       endedAt: '',
       current: true,
     })
 
     return views
-  }, [account, getAllTradesForAccount])
+  }, [account, getAllTradesForAccount, getNotesForAccountPhase])
 
   useEffect(() => {
     if (!open) return
@@ -108,6 +117,25 @@ export function PhaseHistoryModal({ open, account, onClose }: PhaseHistoryModalP
   }, [open, account?.id, phases.length])
 
   const phase = phases[Math.min(active, Math.max(0, phases.length - 1))]
+  const currency = account?.currency || 'USD'
+
+  const targetAmount = phase ? (phase.startingBalance * phase.rules.target) / 100 : 0
+  const targetPct = targetAmount > 0 ? (phase.stats.net / targetAmount) * 100 : 0
+  const maxLimit = phase ? (phase.startingBalance * phase.rules.max) / 100 : 0
+  const maxLossUsed = phase ? Math.max(0, -phase.stats.net) : 0
+  const maxBuffer = phase ? Math.max(0, maxLimit + phase.stats.net) : 0
+  const maxLossPct = maxLimit > 0 ? (maxLossUsed / maxLimit) * 100 : 0
+  const daysPct = phase && phase.rules.days > 0 ? (phase.stats.profitableDays / phase.rules.days) * 100 : 0
+  const endingBalance = phase ? phase.startingBalance + phase.stats.net : 0
+  const returnPct =
+    phase && phase.startingBalance > 0 ? (phase.stats.net / phase.startingBalance) * 100 : 0
+
+  const openPhaseIn = (path: '/metrics' | '/journal') => {
+    if (!phase) return
+    setViewingPhase(phase.current ? null : active)
+    onClose()
+    navigate(path)
+  }
 
   return (
     <Modal
@@ -127,7 +155,7 @@ export function PhaseHistoryModal({ open, account, onClose }: PhaseHistoryModalP
             Phase results
           </h2>
           <p className="modal-sub">
-            {account ? titleFor(account) : 'Account'} · every completed phase stays available here.
+            {account ? titleFor(account) : 'Account'} · every phase keeps its own trades, rules and journal notes.
           </p>
         </div>
         <ModalClose onClick={onClose} />
@@ -157,34 +185,54 @@ export function PhaseHistoryModal({ open, account, onClose }: PhaseHistoryModalP
             </div>
 
             <div className="phase-summary-head">
-              <div>
-                <span className="phase-summary-stage">
-                  {phase.stage}
+              <div className="phase-summary-copy">
+                <div className="phase-summary-stage">
+                  <span>{phase.stage}</span>
                   {phase.current && <em>Current phase</em>}
-                </span>
-                <span className="phase-summary-range">
-                  <CalendarDays size={12} /> {rangeLabel(phase.trades)}
-                </span>
+                  <Badge tone={statusTone(phase.status)} dot>
+                    {statusLabel(phase.status)}
+                  </Badge>
+                </div>
+                <div className="phase-summary-meta">
+                  <span className="phase-summary-range">
+                    <CalendarDays size={12} /> {rangeLabel(phase.trades)}
+                  </span>
+                  <span className="phase-summary-sep" aria-hidden="true">·</span>
+                  <span className="phase-summary-range">
+                    <PenLine size={12} /> {phase.notesCount}{' '}
+                    {phase.notesCount === 1 ? 'note' : 'notes'}
+                  </span>
+                </div>
               </div>
-              <Badge tone={statusTone(phase.status)} dot>
-                {statusLabel(phase.status)}
-              </Badge>
+
+              <div className="phase-summary-equity">
+                <span>Ending equity</span>
+                <b className="num">{formatUsd2(endingBalance, currency)}</b>
+                <small className={cn('num', returnPct > 0 && 'is-pos', returnPct < 0 && 'is-neg')}>
+                  {signedPercent(returnPct)} from {formatUsd2(phase.startingBalance, currency)}
+                </small>
+              </div>
             </div>
 
             <div className="phase-kpis">
               <div className="phase-kpi">
                 <span>Net P&amp;L</span>
                 <b className={cn('num', phase.stats.net > 0 && 'is-pos', phase.stats.net < 0 && 'is-neg')}>
-                  {signedMoney(phase.stats.net)}
+                  {signedMoney(phase.stats.net, currency)}
                 </b>
               </div>
               <div className="phase-kpi">
                 <span>Trades</span>
-                <b className="num">{phase.stats.count}</b>
+                <b className="num">
+                  {phase.stats.count}
+                  <small>
+                    {phase.stats.count ? ` · ${phase.stats.wins}W ${phase.stats.losses}L` : ''}
+                  </small>
+                </b>
               </div>
               <div className="phase-kpi">
                 <span>Win rate</span>
-                <b className="num">{plainPercent(phase.stats.winRate, 0)}%</b>
+                <b className="num">{plainPercent(phase.stats.winRate, 1)}%</b>
               </div>
               <div className="phase-kpi">
                 <span>Profitable days</span>
@@ -200,31 +248,33 @@ export function PhaseHistoryModal({ open, account, onClose }: PhaseHistoryModalP
                 label="Profit target"
                 value={
                   phase.rules.target > 0
-                    ? `${signedMoney(phase.stats.net)} / ${formatMoney((phase.startingBalance * phase.rules.target) / 100)}`
+                    ? `${signedMoney(phase.stats.net, currency)} / ${formatUsd2(targetAmount, currency)}`
                     : 'No target'
                 }
-                pct={
+                hint={
                   phase.rules.target > 0
-                    ? (phase.stats.net / ((phase.startingBalance * phase.rules.target) / 100)) * 100
-                    : 0
+                    ? targetPct >= 100
+                      ? 'Target reached'
+                      : `${Math.max(0, targetPct).toFixed(0)}% complete`
+                    : ''
                 }
-                done={phase.rules.target > 0 && phase.stats.net >= (phase.startingBalance * phase.rules.target) / 100}
+                pct={targetPct}
+                tone={phase.rules.target > 0 && phase.stats.net >= targetAmount ? 'done' : 'accent'}
               />
               <PhaseRule
                 label="Max loss used"
                 value={
                   phase.rules.max > 0
-                    ? `${formatMoney(Math.max(0, phase.startingBalance - phase.stats.net))} buffer`
+                    ? `${formatUsd2(maxLossUsed, currency)} / ${formatUsd2(maxLimit, currency)}`
                     : 'No limit'
                 }
-                pct={
+                hint={
                   phase.rules.max > 0
-                    ? (Math.max(0, phase.startingBalance - phase.stats.net) /
-                        ((phase.startingBalance * phase.rules.max) / 100)) *
-                      100
-                    : 0
+                    ? `${formatUsd2(maxBuffer, currency)} buffer left`
+                    : ''
                 }
-                done={false}
+                pct={maxLossPct}
+                tone={maxLossPct >= 75 ? 'danger' : maxLossPct > 0 ? 'warn' : 'accent'}
               />
               <PhaseRule
                 label="Profitable days"
@@ -233,58 +283,77 @@ export function PhaseHistoryModal({ open, account, onClose }: PhaseHistoryModalP
                     ? `${phase.stats.profitableDays} / ${phase.rules.days} days`
                     : 'Not required'
                 }
-                pct={phase.rules.days > 0 ? (phase.stats.profitableDays / phase.rules.days) * 100 : 0}
-                done={phase.rules.days > 0 && phase.stats.profitableDays >= phase.rules.days}
+                hint={
+                  phase.rules.days > 0
+                    ? phase.stats.profitableDays >= phase.rules.days
+                      ? 'Requirement met'
+                      : `${Math.max(0, phase.rules.days - phase.stats.profitableDays)} more needed`
+                    : ''
+                }
+                pct={daysPct}
+                tone={phase.rules.days > 0 && phase.stats.profitableDays >= phase.rules.days ? 'done' : 'accent'}
               />
             </div>
 
             <div className="phase-trades">
               <div className="phase-trades-head">
-                <span>Trade history</span>
+                <span>
+                  Trade history
+                  {phase.trades.length > 0 ? ` · ${phase.trades.length}` : ''}
+                </span>
                 <span>P&amp;L</span>
               </div>
-              {phase.trades.length ? (
-                phase.trades
-                  .slice()
-                  .sort((a, b) => tradePhaseKey(b).localeCompare(tradePhaseKey(a)))
-                  .map((trade) => (
-                    <div className="phase-trade-row" key={trade.id}>
-                      <span className="phase-trade-date">{formatNumericDate(trade.date)}</span>
-                      <span className="phase-trade-symbol">{trade.ticker}</span>
-                      <Badge tone={trade.side === 'LONG' ? 'pos' : 'neg'}>
-                        {trade.side === 'LONG' ? 'Long' : 'Short'}
-                      </Badge>
-                      <span className="phase-trade-volume">{trade.volume || '—'} lots</span>
-                      <b className={cn('num', trade.pnl >= 0 ? 'is-pos' : 'is-neg')}>
-                        {signedMoney(trade.pnl)}
-                      </b>
-                    </div>
-                  ))
-              ) : (
-                <p className="phase-trades-empty">No trades in this phase.</p>
-              )}
+              <div className="phase-trades-scroll">
+                {phase.trades.length ? (
+                  phase.trades
+                    .slice()
+                    .sort((a, b) => tradePhaseKey(b).localeCompare(tradePhaseKey(a)))
+                    .map((trade) => (
+                      <div className="phase-trade-row" key={trade.id}>
+                        <span className="phase-trade-date">{formatNumericDate(trade.date)}</span>
+                        <span className="phase-trade-symbol">{trade.ticker}</span>
+                        <Badge tone={trade.side === 'LONG' ? 'pos' : 'neg'}>
+                          {trade.side === 'LONG' ? 'Long' : 'Short'}
+                        </Badge>
+                        <span className="phase-trade-volume num">
+                          {trade.volume ? `${trade.volume} lots` : '—'}
+                        </span>
+                        <b className={cn('num', trade.pnl >= 0 ? 'is-pos' : 'is-neg')}>
+                          {signedMoney(trade.pnl, currency)}
+                        </b>
+                      </div>
+                    ))
+                ) : (
+                  <p className="phase-trades-empty">No trades in this phase.</p>
+                )}
+              </div>
             </div>
           </>
         )}
       </div>
 
       <footer className="modal-foot">
-        <span className="spacer" />
         <Button variant="ghost" type="button" onClick={onClose}>
           Close
+        </Button>
+        <span className="spacer" />
+        <Button
+          variant="secondary"
+          type="button"
+          iconLeft={<NotebookPen size={14} />}
+          onClick={() => openPhaseIn('/journal')}
+          disabled={!phase}
+        >
+          Open {phase ? phase.stage : ''} journal
         </Button>
         <Button
           variant="primary"
           type="button"
           iconRight={<ArrowRight size={14} />}
-          onClick={() => {
-            setViewingPhase(phase?.current ? null : active)
-            onClose()
-            navigate('/metrics')
-          }}
+          onClick={() => openPhaseIn('/metrics')}
           disabled={!phase}
         >
-          View metrics &amp; journal
+          View metrics
         </Button>
       </footer>
     </Modal>
@@ -294,18 +363,23 @@ export function PhaseHistoryModal({ open, account, onClose }: PhaseHistoryModalP
 function PhaseRule({
   label,
   value,
+  hint,
   pct,
-  done,
+  tone,
 }: {
   label: string
   value: string
+  hint?: string
   pct: number
-  done: boolean
+  tone: 'accent' | 'done' | 'warn' | 'danger'
 }) {
   return (
-    <div className={cn('phase-rule', done && 'is-done')}>
+    <div className={cn('phase-rule', `is-${tone}`)}>
       <div className="phase-rule-top">
-        <span>{label}</span>
+        <span className="phase-rule-label">
+          {label}
+          {hint ? <small>{hint}</small> : null}
+        </span>
         <b className="num">{value}</b>
       </div>
       <div className="phase-rule-track">

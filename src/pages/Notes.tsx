@@ -54,7 +54,15 @@ function formatNoteDate(date: string) {
 }
 
 export function NotesPage() {
-  const { activeAccount, activeTrades, activeNotes, activeIsDemo, openDayReview } = useApp()
+  const {
+    activeAccount,
+    activeTrades,
+    activeNotes,
+    activeIsDemo,
+    openDayReview,
+    viewingPhaseIndex,
+    setViewingPhase,
+  } = useApp()
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<NoteFilter>('all')
@@ -164,6 +172,17 @@ export function NotesPage() {
           </>
         }
       />
+
+      {viewingPhaseIndex !== null && (
+        <div className="phase-view-banner">
+          <span>
+            Reviewing {activeAccount.stage} notes &amp; history for {activeAccount.name?.trim() || activeAccount.firm}.
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => setViewingPhase(null)}>
+            Back to current phase
+          </Button>
+        </div>
+      )}
 
       <section className="notes-kpis">
         <Card className="stat-kpi">

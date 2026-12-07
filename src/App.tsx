@@ -27,6 +27,7 @@ import { CollaboratorWaitlistPage } from '@/pages/CollaboratorWaitlist'
 import { CollaboratorDashboardPage } from '@/pages/CollaboratorDashboard'
 import { AdminDashboardPage } from '@/pages/AdminDashboard'
 import { NewsPage } from '@/pages/News'
+import { StoriesPage } from '@/pages/Stories'
 import { StatsPage } from '@/pages/Stats'
 import { ownerLoginSlug } from '@/lib/access'
 
@@ -104,6 +105,7 @@ export default function App() {
             <Route path="metrics" element={<DashboardPage />} />
             <Route path="journal" element={<JournalPage />} />
             <Route path="news" element={<NewsPage />} />
+            <Route path="stories" element={<StoriesPage />} />
             <Route path="firms" element={<AccountsPage />} />
             <Route path="brokers" element={<BrokersPage />} />
             <Route path="accounts" element={<Navigate to="/firms" replace />} />

@@ -51,6 +51,7 @@ interface HeaderMap {
   profit?: number
   net?: number
   commission?: number
+  fee?: number
   swap?: number
   tax?: number
   /** Table shape flags, used to tell closed positions apart from orders/deals. */
@@ -102,9 +103,13 @@ function cellText(value: string | undefined): string {
 function parseNumber(value: string | undefined): number {
   let text = cellText(value)
   if (!text) return Number.NaN
-  text = text.replace(/[^\d,.\-+]/g, '')
+  if (text.includes('/')) {
+    text = text.split('/')[0].trim()
+  }
+  const hasParens = /^\(.*\)$/.test(text)
+  text = text.replace(/\u2212/g, '-').replace(/[^\d,.\-+]/g, '')
   if (!text) return Number.NaN
-  const negative = text.startsWith('-')
+  const negative = hasParens || text.startsWith('-')
   text = text.replace(/[+-]/g, '')
   if (text.includes(',') && text.includes('.')) {
     text = text.replace(/,/g, '')
@@ -206,8 +211,12 @@ function buildHeaderMap(cells: string[]): HeaderMap | null {
       map.profit = index
       return
     }
-    if (map.commission === undefined && (h.includes('commission') || h === 'comm' || h === 'fee' || h === 'fees')) {
+    if (map.commission === undefined && (h.includes('commission') || h === 'comm')) {
       map.commission = index
+      return
+    }
+    if (map.fee === undefined && (h === 'fee' || h === 'fees')) {
+      map.fee = index
       return
     }
     if (map.swap === undefined && h.includes('swap')) {
@@ -251,6 +260,18 @@ function parseDate(value: string | undefined): DateParts | null {
   const text = cellText(value)
   if (!text) return null
 
+  if (/^\d{5}(?:\.\d+)?$/.test(text)) {
+    const serial = Number(text)
+    if (Number.isFinite(serial) && serial >= 25_000 && serial <= 80_000) {
+      const excelEpoch = Date.UTC(1899, 11, 30)
+      const millis = Math.round(serial * 86_400_000)
+      const dt = new Date(excelEpoch + millis)
+      const date = `${String(dt.getUTCFullYear()).padStart(4, '0')}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`
+      const time = `${String(dt.getUTCHours()).padStart(2, '0')}:${String(dt.getUTCMinutes()).padStart(2, '0')}:${String(dt.getUTCSeconds()).padStart(2, '0')}`
+      return { date, time }
+    }
+  }
+
   let year = 0
   let month = 0
   let day = 0
@@ -276,12 +297,15 @@ function parseDate(value: string | undefined): DateParts | null {
   if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null
   const date = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 
-  const timeMatch = text.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/)
+  const timeMatch = text.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?/i)
   let time = ''
   if (timeMatch) {
-    const hours = Number(timeMatch[1])
+    let hours = Number(timeMatch[1])
     const minutes = Number(timeMatch[2])
     const seconds = Number(timeMatch[3] ?? 0)
+    const meridiem = timeMatch[4]?.toUpperCase()
+    if (meridiem === 'AM' && hours === 12) hours = 0
+    else if (meridiem === 'PM' && hours < 12) hours += 12
     if (hours < 24 && minutes < 60 && seconds < 60) {
       time = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
     }
@@ -303,12 +327,13 @@ function tradeFromRow(cells: string[], map: HeaderMap): ImportedTrade | null {
   if (!Number.isFinite(grossProfit) && !Number.isFinite(netProfit)) return null
 
   const commission = map.commission === undefined ? 0 : parseNumber(value(map.commission)) || 0
+  const fee = map.fee === undefined ? 0 : parseNumber(value(map.fee)) || 0
   const swap = map.swap === undefined ? 0 : parseNumber(value(map.swap)) || 0
   const tax = map.tax === undefined ? 0 : parseNumber(value(map.tax)) || 0
-  const fees = Math.abs(commission) + Math.abs(swap) + Math.abs(tax)
+  const fees = Math.abs(commission) + Math.abs(fee) + Math.abs(swap) + Math.abs(tax)
   const pnl = Number.isFinite(netProfit)
     ? netProfit
-    : grossProfit + commission + swap + tax
+    : grossProfit + commission + fee + swap + tax
 
   const open = parseDate(value(map.openTime))
   const close = parseDate(value(map.closeTime))

@@ -124,7 +124,7 @@ function firstSheetPath(workbook: string | null, relationships: string | null): 
     )
     const target = rel?.getAttribute('Target') ?? ''
     if (target) {
-      const clean = target.replace(/^\//, '').replace(/^xl\//, '')
+      const clean = target.replace(/^(\.\.\/)+/, '').replace(/^\//, '').replace(/^xl\//, '')
       return `xl/${clean}`
     }
   }

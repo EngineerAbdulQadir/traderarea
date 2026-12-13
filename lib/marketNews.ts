@@ -30,6 +30,7 @@ export interface NewsFeedResult {
   fetchedAt: string
   source: 'Forex Factory'
   events: NewsEvent[]
+  upcomingEvents?: NewsEvent[]
   error?: string
 }
 
@@ -44,19 +45,25 @@ interface ForexFactoryItem {
 }
 
 interface TradingViewActualItem {
+  id?: string | number
   title?: string
   indicator?: string
   country?: string
   currency?: string
   date?: string
+  importance?: number
   actual?: number | string | null
+  forecast?: number | string | null
+  previous?: number | string | null
   unit?: string
+  source?: string
+  comment?: string
 }
 
 const FF_CALENDAR_URLS = [
   'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
 ] as const
-const TV_COUNTRIES = 'US,EU,DE,FR,IT,ES,GB,JP,AU,CA,CH,NZ,CN'
+const TV_COUNTRIES = 'US'
 const CACHE_TTL_MS = 30 * 60 * 1000
 const TV_CACHE_TTL_MS = 2 * 60 * 1000
 const RATE_LIMIT_COOLDOWN_MS = 30 * 1000
@@ -418,6 +425,121 @@ function findBestActualMatch(
   return bestActual
 }
 
+function isUsdHighOrMedium(ev: NewsEvent): boolean {
+  return ev.currency === 'USD' && (ev.impact === 'high' || ev.impact === 'medium')
+}
+
+const TV_NOISE_RE =
+  /\b(bill auction|note auction|bond auction|tips auction|crude oil|gasoline|distillate|natural gas|baker hughes|monthly budget|wholesale inventories|business inventories|import prices|export prices|consumer credit|tic net|redbook|mba mortgage|mortgage applications|vehicle sales|wasde|ibd\/tipp|nahb|nfib)\b/i
+
+function tvItemsToNewsEvents(tvItems: TradingViewActualItem[]): NewsEvent[] {
+  const result: NewsEvent[] = []
+  tvItems.forEach((tv, index) => {
+    const ccy = String(tv.currency ?? '').trim().toUpperCase()
+    const country = String(tv.country ?? '').trim().toUpperCase()
+    if (ccy !== 'USD' && country !== 'US') return
+
+    const impNum = typeof tv.importance === 'number' ? tv.importance : -1
+    if (impNum < 0) return
+    const hasForecast = tv.forecast !== null && tv.forecast !== undefined && tv.forecast !== ''
+    if (impNum === 0 && !hasForecast) return
+
+    const rawTitle = String(tv.title ?? tv.indicator ?? '').trim()
+    if (!rawTitle) return
+    if (impNum === 0 && TV_NOISE_RE.test(rawTitle)) return
+
+    const ms = tv.date ? Date.parse(tv.date) : NaN
+    if (!Number.isFinite(ms)) return
+
+    const impact: NewsImpact = impNum >= 1 ? 'high' : 'medium'
+    result.push({
+      id: `tv-${tv.id ?? index}-${ms}`,
+      title: rawTitle,
+      indicator: String(tv.indicator ?? rawTitle).trim(),
+      country: 'USD',
+      currency: 'USD',
+      date: new Date(ms).toISOString(),
+      timestamp: Math.floor(ms / 1000),
+      impact,
+      actual: formatTvActual(tv.actual, tv.unit),
+      forecast: formatTvActual(tv.forecast, tv.unit),
+      previous: formatTvActual(tv.previous, tv.unit),
+      unit: String(tv.unit ?? ''),
+      period: '',
+      source: 'Forex Factory',
+      sourceUrl: 'https://www.forexfactory.com/calendar',
+      comment: String(tv.comment ?? ''),
+    })
+  })
+  return result.sort((a, b) => a.timestamp - b.timestamp || a.title.localeCompare(b.title))
+}
+
+export async function getUsdNewsForRange(fromIso: string, toIso: string): Promise<{
+  fetchedAt: string
+  events: NewsEvent[]
+  upcomingEvents: NewsEvent[]
+}> {
+  const paddedFrom = shiftIsoDate(fromIso, -1)
+  const paddedTo = shiftIsoDate(toIso, 1)
+  const startMs = Date.parse(`${paddedFrom}T00:00:00.000Z`)
+  const endMs = Date.parse(`${paddedTo}T23:59:59.999Z`)
+  const nowSec = Math.floor(Date.now() / 1000)
+
+  const week = await fetchForexFactoryWeek()
+  const ffUsdEvents = week.events.filter(isUsdHighOrMedium)
+  const upcomingEvents = ffUsdEvents.filter((ev) => ev.timestamp > nowSec - 60)
+
+  const ffInRange = ffUsdEvents.filter((ev) => {
+    const ms = ev.timestamp * 1000
+    return ms >= startMs && ms <= endMs
+  })
+
+  // Check if FF week covers the requested past/range dates; if not (e.g. Saturday rollover),
+  // supplement with TradingView US High/Medium macro releases.
+  const ffMinMs = ffUsdEvents.length ? ffUsdEvents[0].timestamp * 1000 : Infinity
+  const needsTvEvents = ffInRange.length === 0 || startMs < ffMinMs - 12 * 3600 * 1000
+  const needsActuals = ffInRange.some(
+    (ev) => !ev.actual && ev.timestamp <= nowSec,
+  )
+
+  let events = ffInRange
+  if (needsTvEvents || needsActuals) {
+    const tvItems = await fetchTradingViewActuals(paddedFrom, paddedTo)
+    if (tvItems.length > 0) {
+      if (needsActuals) {
+        events = events.map((ev) => {
+          if (ev.actual || ev.timestamp > nowSec) return ev
+          const matchedActual = findBestActualMatch(ev, tvItems)
+          return matchedActual ? { ...ev, actual: matchedActual } : ev
+        })
+      }
+      if (needsTvEvents) {
+        const tvEvents = tvItemsToNewsEvents(tvItems).filter((ev) => {
+          const ms = ev.timestamp * 1000
+          return ms >= startMs && ms <= endMs
+        })
+        if (events.length === 0) {
+          events = tvEvents
+        } else {
+          // Merge only TV events for dates earlier than FF's earliest event so we never duplicate
+          const olderTv = tvEvents.filter((ev) => ev.timestamp * 1000 < ffMinMs - 6 * 3600 * 1000)
+          if (olderTv.length > 0) {
+            events = [...olderTv, ...events].sort(
+              (a, b) => a.timestamp - b.timestamp || a.title.localeCompare(b.title),
+            )
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    fetchedAt: week.fetchedAt,
+    events,
+    upcomingEvents,
+  }
+}
+
 export async function getMarketNews(params: {
   from?: string
   to?: string
@@ -429,42 +551,16 @@ export async function getMarketNews(params: {
   const orderedFrom = from <= to ? from : to
   const orderedTo = from <= to ? to : from
 
-  const paddedFrom = shiftIsoDate(orderedFrom, -1)
-  const paddedTo = shiftIsoDate(orderedTo, 1)
-  const startMs = Date.parse(`${paddedFrom}T00:00:00.000Z`)
-  const endMs = Date.parse(`${paddedTo}T23:59:59.999Z`)
-
   try {
-    const week = await fetchForexFactoryWeek()
-    const filtered = week.events.filter((ev) => {
-      const ms = ev.timestamp * 1000
-      return ms >= startMs && ms <= endMs
-    })
-
-    const nowSec = Math.floor(Date.now() / 1000)
-    const needsActuals = filtered.some(
-      (ev) => !ev.actual && ev.impact !== 'holiday' && ev.timestamp <= nowSec,
-    )
-
-    let events = filtered
-    if (needsActuals) {
-      const tvItems = await fetchTradingViewActuals(paddedFrom, paddedTo)
-      if (tvItems.length > 0) {
-        events = filtered.map((ev) => {
-          if (ev.actual || ev.impact === 'holiday' || ev.timestamp > nowSec) return ev
-          const matchedActual = findBestActualMatch(ev, tvItems)
-          return matchedActual ? { ...ev, actual: matchedActual } : ev
-        })
-      }
-    }
-
+    const { fetchedAt, events, upcomingEvents } = await getUsdNewsForRange(orderedFrom, orderedTo)
     return {
       ok: true,
       from: orderedFrom,
       to: orderedTo,
-      fetchedAt: week.fetchedAt,
+      fetchedAt,
       source: 'Forex Factory',
       events,
+      upcomingEvents,
     }
   } catch (err) {
     const message =
@@ -476,6 +572,7 @@ export async function getMarketNews(params: {
       fetchedAt: new Date().toISOString(),
       source: 'Forex Factory',
       events: [],
+      upcomingEvents: [],
       error: message,
     }
   }

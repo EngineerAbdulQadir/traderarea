@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, PenLine } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Crosshair, PenLine } from 'lucide-react'
 import type { Note, Trade } from '@/lib/types'
 import {
   addDays,
@@ -9,6 +9,7 @@ import {
   monthName,
   todayISO,
 } from '@/lib/dates'
+import { hasNoteContent, hasPlanContent } from '@/lib/notes'
 import { cn } from '@/lib/cn'
 import { compactSignedMoney } from '@/lib/format'
 
@@ -179,7 +180,9 @@ export function Calendar({ trades, notes, onOpenDay, focusDate }: CalendarProps)
                   date.getMonth() === cursor.getMonth() && date.getFullYear() === cursor.getFullYear()
                 const row = model.map.get(iso)
                 const note = notes[iso]
-                const future = iso > today
+                const hasPlan = hasPlanContent(note)
+                const hasNote = hasNoteContent(note)
+                const future = !row && iso > today
 
                 if (!inMonth) {
                   return (
@@ -198,7 +201,8 @@ export function Calendar({ trades, notes, onOpenDay, focusDate }: CalendarProps)
                       tone && `is-${tone}`,
                       iso === today && 'is-today',
                       future && 'is-future',
-                      note && 'has-note',
+                      (hasNote || hasPlan) && 'has-note',
+                      hasPlan && 'has-plan',
                       !row && 'is-empty'
                     )}
                     key={iso}
@@ -209,7 +213,13 @@ export function Calendar({ trades, notes, onOpenDay, focusDate }: CalendarProps)
                       row
                         ? ` · ${row.count} trade${row.count > 1 ? 's' : ''} (${row.wins}W / ${row.losses}L)`
                         : ' · No trades logged'
-                    }${note ? ' · Journal note recorded' : ''}`}
+                    }${hasPlan ? ' · Pre-trade plan attached' : ''}${
+                      note?.planFollowed === 'yes'
+                        ? ' · Followed plan'
+                        : note?.planFollowed === 'no'
+                          ? ' · Off plan'
+                          : ''
+                    }${hasNote ? ' · Session note recorded' : ''}`}
                   >
                     {/* Top bar: Date Number & Indicators */}
                     <div className="calendar-day-head">
@@ -223,8 +233,13 @@ export function Calendar({ trades, notes, onOpenDay, focusDate }: CalendarProps)
                         )}
                       </span>
                       <div className="calendar-day-indicators">
-                        {note && (
-                          <span className="calendar-note-badge" title="Journal note recorded">
+                        {hasPlan && (
+                          <span className="calendar-plan-badge" title="Pre-trade plan attached">
+                            <Crosshair size={10} />
+                          </span>
+                        )}
+                        {hasNote && (
+                          <span className="calendar-note-badge" title="Session note recorded">
                             <PenLine size={10} />
                           </span>
                         )}
@@ -245,7 +260,13 @@ export function Calendar({ trades, notes, onOpenDay, focusDate }: CalendarProps)
                         </>
                       ) : (
                         <span className="calendar-day-empty">
-                          {note && <span className="calendar-note-preview-hint">Reflection</span>}
+                          {hasPlan && hasNote ? (
+                            <span className="calendar-plan-preview-hint">Plan · Note</span>
+                          ) : hasPlan ? (
+                            <span className="calendar-plan-preview-hint">Plan ready</span>
+                          ) : hasNote ? (
+                            <span className="calendar-note-preview-hint">Reflection</span>
+                          ) : null}
                         </span>
                       )}
                     </div>

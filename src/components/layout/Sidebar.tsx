@@ -4,7 +4,7 @@ import {
   Landmark,
   Building2,
   BarChart3,
-  Flame,
+  Globe,
   Newspaper,
   NotebookPen,
   LogOut,
@@ -129,9 +129,9 @@ export function Sidebar({
                 className={({ isActive }) => cn('nav-item', isActive && 'active')}
                 onClick={onCloseMobile}
               >
-                <Flame size={16} strokeWidth={1.7} />
-                <span className="nav-label">Hot Stories</span>
-                {collapsed && !isMobile && <span className="nav-tooltip">Hot Stories</span>}
+                <Globe size={16} strokeWidth={1.7} />
+                <span className="nav-label">Stories</span>
+                {collapsed && !isMobile && <span className="nav-tooltip">Stories</span>}
               </NavLink>
             </div>
           </div>

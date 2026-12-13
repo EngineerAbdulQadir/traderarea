@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   BookOpenText,
   CalendarDays,
+  Crosshair,
   ListOrdered,
   PenLine,
   Plus,
@@ -33,13 +34,14 @@ import {
   todayISO,
 } from '@/lib/dates'
 import { plainPercent, signedMoney } from '@/lib/format'
-import { noteSavedLabel, wordCount } from '@/lib/notes'
+import { hasJournalEntry, hasNoteContent, hasPlanContent, noteSavedLabel, wordCount } from '@/lib/notes'
 import { cn } from '@/lib/cn'
 
-type NoteFilter = 'all' | 'win' | 'loss'
+type NoteFilter = 'all' | 'plan' | 'win' | 'loss'
 
 const FILTER_OPTIONS: { value: NoteFilter; label: string }[] = [
-  { value: 'all', label: 'All notes' },
+  { value: 'all', label: 'All' },
+  { value: 'plan', label: 'Planned' },
   { value: 'win', label: 'Winning days' },
   { value: 'loss', label: 'Losing days' },
 ]
@@ -72,7 +74,7 @@ export function NotesPage() {
   const noteDates = useMemo(
     () =>
       Object.keys(activeNotes)
-        .filter((date) => activeNotes[date]?.text?.trim())
+        .filter((date) => hasJournalEntry(activeNotes[date]))
         .sort()
         .reverse(),
     [activeNotes],
@@ -82,8 +84,10 @@ export function NotesPage() {
     const monthKey = todayISO().slice(0, 7)
     const cutoff = dateToISO(addDays(startOfDay(new Date()), -29))
     const recentDays = stats.dayRows.filter((day) => day.date >= cutoff)
-    const covered = recentDays.filter((day) => activeNotes[day.date]?.text?.trim()).length
-    const words = noteDates.map((date) => wordCount(activeNotes[date].text))
+    const covered = recentDays.filter((day) => hasJournalEntry(activeNotes[day.date])).length
+    const words = noteDates.map(
+      (date) => wordCount(activeNotes[date].text) + wordCount(activeNotes[date].planText),
+    )
     return {
       thisMonth: noteDates.filter((date) => date.slice(0, 7) === monthKey).length,
       coverage: recentDays.length ? (covered / recentDays.length) * 100 : 0,
@@ -97,10 +101,19 @@ export function NotesPage() {
   const filteredDates = useMemo(() => {
     const q = query.trim().toLowerCase()
     return noteDates.filter((date) => {
+      const entry = activeNotes[date]
       const row = stats.dayMap.get(date)
+      if (filter === 'plan' && !hasPlanContent(entry)) return false
       if (filter === 'win' && !(row && row.pnl > 0)) return false
       if (filter === 'loss' && !(row && row.pnl < 0)) return false
-      if (q && !`${activeNotes[date].text} ${formatLongDate(date)} ${date}`.toLowerCase().includes(q)) return false
+      if (
+        q &&
+        !`${entry.text ?? ''} ${entry.planText ?? ''} ${formatLongDate(date)} ${date}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false
+      }
       return true
     })
   }, [activeNotes, filter, noteDates, query, stats.dayMap])
@@ -144,7 +157,8 @@ export function NotesPage() {
   }
 
   const today = todayISO()
-  const todayNote = activeNotes[today]?.text?.trim()
+  const todayHasPlan = hasPlanContent(activeNotes[today])
+  const todayNote = hasNoteContent(activeNotes[today])
 
   return (
     <div className="page notes-page">
@@ -153,7 +167,7 @@ export function NotesPage() {
         title="Notes"
         subtitle={
           <>
-            Daily reflections from <b className="page-subject">{activeAccount.firm}</b>.
+            Pre-trade plans &amp; reflections from <b className="page-subject">{activeAccount.firm}</b>.
             {activeIsDemo ? ' Seeded with sample reflections while you explore.' : ''}
           </>
         }
@@ -162,8 +176,18 @@ export function NotesPage() {
             {activeIsDemo && <Badge tone="violet">Sample data</Badge>}
             <AccountPill account={activeAccount} onClick={() => navigate(accountRouteFor(activeAccount))} />
             <Button
+              variant="secondary"
+              size="sm"
+              className="whitespace-nowrap"
+              iconLeft={<Crosshair size={13} />}
+              onClick={() => openDayReview(today, { editPlan: true })}
+            >
+              {todayHasPlan ? "Edit today's plan" : "Today's plan"}
+            </Button>
+            <Button
               variant="primary"
               size="sm"
+              className="whitespace-nowrap"
               iconLeft={<PenLine size={13} />}
               onClick={() => openDayReview(today, { editNote: true })}
             >
@@ -301,9 +325,17 @@ export function NotesPage() {
                   const note = activeNotes[date]
                   const row = stats.dayMap.get(date)
                   const pnl = row?.pnl ?? 0
-                  const words = wordCount(note.text)
+                  const words = wordCount(note.text) + wordCount(note.planText)
+                  const hasPlan = hasPlanContent(note)
                   const dateParts = formatNoteDate(date)
                   const isToday = date === today
+                  const savedTimestamp = note.updatedAt || note.planUpdatedAt
+                  const bodyPreview =
+                    note.text?.trim() ||
+                    note.planText?.trim() ||
+                    (note.planImages?.length || note.planImageIds?.length
+                      ? 'Pre-trade chart plan attached.'
+                      : 'Chart screenshot attached.')
                   return (
                     <button
                       className={cn(
@@ -323,6 +355,9 @@ export function NotesPage() {
                         </span>
                         <span className="note-card-badges">
                           {isToday && <Badge tone="accent">Today</Badge>}
+                          {hasPlan && <Badge tone="pos">Plan</Badge>}
+                          {note.planFollowed === 'yes' && <Badge tone="pos">Followed</Badge>}
+                          {note.planFollowed === 'no' && <Badge tone="neg">Off plan</Badge>}
                           {note.seeded && <Badge tone="violet">Sample</Badge>}
                         </span>
                         <span className={cn('note-pnl num', pnl > 0 && 'is-pos', pnl < 0 && 'is-neg')}>
@@ -330,12 +365,16 @@ export function NotesPage() {
                         </span>
                         <ArrowUpRight size={13} className="note-open-icon" />
                       </span>
-                      <p className="note-body">{note.text}</p>
+                      <p className="note-body">
+                        {hasPlan && note.planText?.trim() && note.text?.trim()
+                          ? `Plan: ${note.planText.trim()}\n${note.text.trim()}`
+                          : bodyPreview}
+                      </p>
                       <span className="note-card-foot">
                         <span><CalendarDays size={11} />{dateParts.weekday}</span>
                         <span><ListOrdered size={11} />{row ? `${row.count} trade${row.count === 1 ? '' : 's'}` : 'no trades'}</span>
                         <span>{words} words</span>
-                        <span className="note-saved">{noteSavedLabel(note.updatedAt)}</span>
+                        <span className="note-saved">{noteSavedLabel(savedTimestamp)}</span>
                       </span>
                     </button>
                   )

@@ -2,121 +2,207 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-export type StoryCategory = 'Forex' | 'Economy' | 'Commodities' | 'Equities'
+export type StoryTopic =
+  | 'Central Banks'
+  | 'Macro'
+  | 'Policy & Geo'
+  | 'Commodities'
+  | 'Markets'
+
+export type StoryHorizon = 'short' | 'mid' | 'long'
+export type StoryImpact = 'high' | 'medium' | 'low'
+export type GoldBias = 'bullish' | 'bearish' | 'watch'
 
 export interface MarketStory {
   id: string
   title: string
   url: string
-  sourceUrl: string | null
-  sourceDomain: string
   sourceName: string
-  category: StoryCategory
-  ffCategory: string
+  topic: StoryTopic
+  horizon: StoryHorizon
+  impact: StoryImpact
+  goldBias: GoldBias
   publishedAt: string
   timestamp: number
   summary: string
-  imageUrl: string | null
-  mediaType: 'article' | 'video'
-  hotScore: number
+  impactScore: number
 }
 
 export interface MarketStoriesResult {
   ok: boolean
   fetchedAt: string
-  source: 'Forex Factory'
   stories: MarketStory[]
-  hotStories: MarketStory[]
   error?: string
 }
 
-const FF_DISCOVERY_FEEDS = [
-  'https://news.google.com/rss/search?q=site:forexfactory.com/news+when:1d&hl=en-US&gl=US&ceid=US:en',
-  'https://news.google.com/rss/search?q=site:forexfactory.com/news+when:7d&hl=en-US&gl=US&ceid=US:en',
-] as const
+interface FeedSpec {
+  name: string
+  url: string
+  mode: 'direct' | 'gn_wire' | 'gn_ff'
+  strictGeoOnly?: boolean
+}
 
-const FEED_CACHE_TTL_MS = 90 * 1000
-const FORCE_COOLDOWN_MS = 10 * 1000
-const ENRICH_TOP_COUNT = 28
-const ENRICH_CONCURRENCY = 7
-
-const FEED_DISK_CACHE_PATH = path.join(os.tmpdir(), 'traders-area-ff-stories-feed-v2.json')
-const STORY_META_CACHE_PATH = path.join(os.tmpdir(), 'traders-area-ff-stories-meta-v2.json')
-
-const HIGH_SIGNAL_KEYWORDS = [
-  'fed',
-  'fomc',
-  'powell',
-  'rate',
-  'inflation',
-  'cpi',
-  'ppi',
-  'pce',
-  'nfp',
-  'nonfarm',
-  'payroll',
-  'jobs',
-  'employment',
-  'ecb',
-  'boe',
-  'boj',
-  'rba',
-  'boc',
-  'snb',
-  'central bank',
-  'dollar',
-  'usd',
-  'eur/usd',
-  'eurusd',
-  'gbp/usd',
-  'gbpusd',
-  'usd/jpy',
-  'usdjpy',
-  'gold',
-  'xau',
-  'oil',
-  'crude',
-  'opec',
-  'yield',
-  'treasury',
-  'tariff',
-  'gdp',
-  'recession',
-  'pmi',
-  'forex',
-  'fx',
+const STORY_FEEDS: FeedSpec[] = [
+  // Official & Tier-1 Direct Publisher RSS Feeds (100% authentic publisher <pubDate>)
+  {
+    name: 'Federal Reserve',
+    url: 'https://www.federalreserve.gov/feeds/press_monetary.xml',
+    mode: 'direct',
+  },
+  {
+    name: 'CNBC',
+    url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362',
+    mode: 'direct',
+  },
+  {
+    name: 'CNBC',
+    url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664',
+    mode: 'direct',
+  },
+  {
+    name: 'CNBC',
+    url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258',
+    mode: 'direct',
+  },
+  {
+    name: 'CNBC',
+    url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839069',
+    mode: 'direct',
+  },
+  {
+    name: 'Financial Times',
+    url: 'https://www.ft.com/markets?format=rss',
+    mode: 'direct',
+  },
+  {
+    name: 'MarketWatch',
+    url: 'https://feeds.content.dowjones.io/public/rss/mw_topstories',
+    mode: 'direct',
+  },
+  {
+    name: 'Investing.com',
+    url: 'https://www.investing.com/rss/news.rss',
+    mode: 'direct',
+  },
+  {
+    name: 'Investing.com',
+    url: 'https://www.investing.com/rss/news_1.rss',
+    mode: 'direct',
+  },
+  {
+    name: 'Investing.com',
+    url: 'https://www.investing.com/rss/news_11.rss',
+    mode: 'direct',
+  },
+  {
+    name: 'Investing.com',
+    url: 'https://www.investing.com/rss/news_14.rss',
+    mode: 'direct',
+  },
+  {
+    name: 'Investing.com',
+    url: 'https://www.investing.com/rss/news_25.rss',
+    mode: 'direct',
+  },
+  {
+    name: 'BBC News',
+    url: 'https://feeds.bbci.co.uk/news/business/rss.xml',
+    mode: 'direct',
+  },
+  {
+    name: 'Al Jazeera',
+    url: 'https://www.aljazeera.com/xml/rss/all.xml',
+    mode: 'direct',
+    strictGeoOnly: true,
+  },
+  // Tier-1 Wires via Google News (strictly restricted to authorized financial domains)
+  {
+    name: 'Tier-1 Wires',
+    url: 'https://news.google.com/rss/search?q=(site:reuters.com+OR+site:bloomberg.com+OR+site:wsj.com+OR+site:fxstreet.com+OR+site:barrons.com)+(Fed+OR+FOMC+OR+ECB+OR+BOJ+OR+BOE+OR+inflation+OR+CPI+OR+rates+OR+yields+OR+Trump+OR+tariffs+OR+war+OR+Iran+OR+Hormuz+OR+gold+OR+oil+OR+stocks+OR+dollar)+when:2d&hl=en-US&gl=US&ceid=US:en',
+    mode: 'gn_wire',
+  },
+  {
+    name: 'Forex Factory',
+    url: 'https://news.google.com/rss/search?q=site:forexfactory.com/news+when:2d&hl=en-US&gl=US&ceid=US:en',
+    mode: 'gn_ff',
+  },
 ]
 
-interface RawFfRssEntry {
+const FEED_CACHE_TTL_MS = 2 * 60 * 1000
+const FORCE_COOLDOWN_MS = 10 * 1000
+const MAX_AGE_MS = 5 * 24 * 3600 * 1000
+
+const FEED_DISK_CACHE_PATH = path.join(os.tmpdir(), 'traders-area-authorized-stories-v6.json')
+
+const AUTHORIZED_SOURCE_RE =
+  /^(forex factory|reuters|bloomberg|bloomberg\.com|wsj|the wall street journal|wall street journal|financial times|ft|cnbc|marketwatch|barron'?s|investing\.com|fxstreet|forex\.com|federal reserve|bbc|bbc news|associated press|ap news|afp|afp\.com|al jazeera|the economist|yahoo finance|s&p global|euronews|euronews\.com)$/i
+
+const NOISE_REJECT_RE =
+  /\b(gold and blue|black and gold|gold medal|gold buckle|olympic|rodeo|calfroping|ncaa|nfl|nba|nhl|mlb|fifa|wvu|graduates|graduation|obituary|facebook|tiktok|celebrity|movie|box office|netflix|spotify|gaming|ai shelf|iphone|retail shelf|in 2023|lake powell|el ni[nñ]o|reservoir|drought|suicide|school closure|school closures|journalists|archives|museum|celebrates|anniversary|horoscope|recipe|travel guide|weather forecast|arrested|murder trial|tire inflation|black wall street|national monument|hidden cost of trading|wrong stock market data|golf course|escaped.*zoo|tiger.*zoo|fleeing a riot|finfluencer|retirement accounts)\b/i
+
+const NON_NEWS_TITLE_RE = /^(news|market news|forex factory|home|crude oil futures|gold futures)$/i
+
+const CENTRAL_BANK_RE =
+  /\b(fed|fomc|federal reserve|jerome powell|chair powell|kevin warsh|warsh|waller|bowman|williams|cook|ecb|european central bank|lagarde|boj|bank of japan|ueda|boe|bank of england|bailey|pboc|rba|rbnz|boc|bank of canada|snb|central bank|central banks|rate cut|rate cuts|rate hike|rate hikes|interest rate|interest rates|monetary policy|dovish|hawkish|not qe|qe\b|qt\b|quantitative easing|quantitative tightening)\b/i
+
+const MACRO_RE =
+  /\b(inflation|cpi|pce|ppi|nonfarm|payroll|payrolls|unemployment|jobless|jobs report|gdp|pmi|ism|retail sales|treasury yield|treasury yields|bond yield|bond yields|us yields|sovereign debt|national debt|fiscal deficit|debt ceiling|government shutdown|recession|stagflation|credit crunch|banking crisis|bank run|stimulus|economy|economic)\b/i
+
+const POLICY_GEO_RE =
+  /\b(trump|white house|tariff|tariffs|trade deal|trade truce|trade war|xi jinping|bessent|treasury secretary|sanctions|war|airstrike|airstrikes|missile|missiles|military strike|strikes|ceasefire|peace deal|truce|hormuz|red sea|nuclear|blockade|tanker|pipeline|escalat|retaliat|pentagon|nato|regime change|expands attacks)\b/i
+
+const GEO_MARKET_CONTEXT_RE =
+  /\b(iran|israel|ukraine|russia|putin|zelensky|zelenskyy|hormuz|red sea|middle east|china|taiwan|nato|oil|gold|market|markets|economy|tariff|trade|dollar|stocks|energy|shipping|supply|sanctions|shutdown|debt|lng|gas)\b/i
+
+const COMMODITIES_RE =
+  /\b(gold price|gold prices|spot gold|gold bars|bullion|xau|xau\/usd|silver price|crude oil|brent|wti|oil prices|opec|opec\+|natural gas|lng|commodities|safe[- ]haven|oil)\b/i
+
+const MARKETS_RE =
+  /\b(s&p 500|nasdaq|dow jones|wall street|stock market|stocks|equities|global stocks|bond market|treasuries|dollar index|dxy|greenback|usd\b|eurusd|usdjpy|gbpusd|fx market|currency|currencies|vix|volatility|sell[- ]off|selloff|market crash|liquidity|fiat currency|dollar debasement|shares|investors|ipo|acquisition|merger|buyout|earnings|dividend)\b/i
+
+// Impact tier triggers
+const HIGH_IMPACT_RE =
+  /\b(fomc|federal reserve|fed\s+(cut|hike|hold|pause|decision|issues|statement)|jerome powell|chair powell|rate decision|rate cut|rate cuts|rate hike|rate hikes|ecb.*(hike|cut|rate)|boe.*(hike|cut|rate)|boj.*(hike|cut|rate)|cpi|pce|ppi|nonfarm|payroll|payrolls|gdp|recession|stagflation|tariff|tariffs|trade war|war\b|airstrike|airstrikes|missile|missiles|hormuz|blockade|ceasefire|peace deal|sanctions|shutdown|debt ceiling|banking crisis|crash|plunge|plunges|surge|surges|soars|tumbles|collapses|record high|expands attacks|throttle.*oil|oil exports)\b/i
+
+const MEDIUM_IMPACT_RE =
+  /\b(central bank|fed|ecb|boe|boj|yield|yields|treasury|treasuries|inflation|unemployment|jobs|pmi|ism|outlook|forecast|projections|opec|crude oil|brent|wti|gold|xau|bullion|dollar|dxy|s&p 500|nasdaq|dow|wall street|stock market|equities|stimulus|china|trump|trade deal|truce|energy crisis|lng|oil exports)\b/i
+
+// Horizon classifiers
+const LONG_TERM_RE =
+  /\b(long[- ]term|structural|secular|multi[- ]year|decade|2027|2028|2029|2030|de-dollarization|dedollarization|reserve currency|debt trajectory|fiscal sustainability|supercycle|aging demographics|energy transition|long run)\b/i
+
+const MID_TERM_RE =
+  /\b(outlook|forecast|next week|next month|quarter|quarterly|q1|q2|q3|q4|2026|projections|dot plot|summary of economic projections|months ahead|within months|in months|over the coming|path of rates|rate path|negotiations|talks|upcoming|preparing to|extends|truce|guidance|year ahead|week ahead)\b/i
+
+const SHORT_TERM_RE =
+  /\b(today|now|live|breaking|surges|jumps|plunges|slides|drops|tumbles|slips|rebounds|rallies|falls|fell|spikes|hits|struck|hit|claims|ahead of|after data|intraday|session|minutes|decision|locked in|unexpectedly)\b/i
+
+const BULLISH_GOLD_RE =
+  /\b(rate cut|rate cuts|dovish|restarts.*qe|not qe|quantitative easing|escalat|airstrike|missile|strike|sanctions|tariff.*threat|trade war|debasement|buys.*gold|gold.*rally|gold.*surge|gold.*jumps|haven|ceasefire violation)\b/i
+
+const BEARISH_GOLD_RE =
+  /\b(rate hike|rate hikes|more hikes|hawkish|tightening|ceasefire(?!\s+violation)|peace deal|tariff truce|trade deal|stop escalating|gold.*fell|gold.*drops|gold.*decline|yields rise|rise in.*bond yields)\b/i
+
+interface RawRssEntry {
   guid: string
-  gnUrl: string
+  link: string
   title: string
-  publishedAtMs: number
-}
-
-interface EnrichedFfMeta {
-  ffUrl: string
-  sourceUrl: string | null
-  sourceDomain: string
   summary: string
-  imageUrl: string | null
-  mediaType: 'article' | 'video'
-  ffCategory: string
-  postedTimestamp: number | null
-  resolvedAt: number
+  sourceLabel: string
+  publishedAtMs: number
+  mode: FeedSpec['mode']
+  strictGeoOnly?: boolean
 }
 
-interface CachedStoriesFeed {
+interface CachedFeed {
   fetchedAt: string
   fetchedAtMs: number
   expiresAt: number
   stories: MarketStory[]
-  hotStories: MarketStory[]
 }
 
-let memoryFeedCache: CachedStoriesFeed | null = null
-let metaMemoryCache: Map<string, EnrichedFfMeta> | null = null
-let inFlightFetch: Promise<CachedStoriesFeed> | null = null
+let memoryFeedCache: CachedFeed | null = null
+let inFlightFetch: Promise<CachedFeed> | null = null
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: '&',
@@ -166,148 +252,134 @@ function extractTag(block: string, tag: string): string {
   return match ? match[1].trim() : ''
 }
 
-function inferCategory(title: string, summary: string, ffCategory: string): StoryCategory {
-  const text = `${title} ${summary} ${ffCategory}`.toLowerCase()
+function parseRssTimestampMs(rawDate: string): number {
+  const trimmed = decodeEntities(rawDate).trim()
+  if (!trimmed) return Number.NaN
+  // Investing.com emits "YYYY-MM-DD HH:MM:SS" in UTC without timezone suffix
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(trimmed)) {
+    return Date.parse(`${trimmed.replace(' ', 'T')}Z`)
+  }
+  return Date.parse(trimmed)
+}
+
+function canonicalSourceName(raw: string): string {
+  const s = raw.trim()
+  if (/^wsj$/i.test(s) || /wall street journal/i.test(s)) return 'Wall Street Journal'
+  if (/^ft$/i.test(s) || /^financial times$/i.test(s)) return 'Financial Times'
+  if (/^bloomberg/i.test(s)) return 'Bloomberg'
+  if (/^afp/i.test(s)) return 'AFP'
+  if (/^ap news$|^associated press$/i.test(s)) return 'Associated Press'
+  if (/^bbc/i.test(s)) return 'BBC News'
+  if (/^euronews/i.test(s)) return 'Euronews'
+  if (/^barron/i.test(s)) return "Barron's"
+  return s
+}
+
+function inferHorizon(text: string, topic: StoryTopic): StoryHorizon {
+  if (LONG_TERM_RE.test(text)) return 'long'
+  if (SHORT_TERM_RE.test(text) && !MID_TERM_RE.test(text)) return 'short'
+  if (MID_TERM_RE.test(text)) return 'mid'
+  if (topic === 'Central Banks' || topic === 'Macro') return 'mid'
+  return 'short'
+}
+
+function inferImpact(text: string, isFf: boolean): StoryImpact {
+  if (HIGH_IMPACT_RE.test(text)) return 'high'
+  if (isFf || MEDIUM_IMPACT_RE.test(text)) return 'medium'
+  return 'low'
+}
+
+function classifyMarketStory(
+  entry: RawRssEntry,
+  summary: string,
+): { topic: StoryTopic; horizon: StoryHorizon; impact: StoryImpact; score: number } | null {
+  const text = `${entry.title} ${summary}`
+  if (NON_NEWS_TITLE_RE.test(entry.title.trim())) return null
+  if (NOISE_REJECT_RE.test(text)) return null
+
+  const isFf = entry.mode === 'gn_ff'
+  const isCentralBank = CENTRAL_BANK_RE.test(text)
+  const isMacro = MACRO_RE.test(text)
+  const isPolicyGeo = POLICY_GEO_RE.test(text) && GEO_MARKET_CONTEXT_RE.test(text)
+  const isCommodities = COMMODITIES_RE.test(text)
+  const isMarkets = MARKETS_RE.test(text)
+
+  if (entry.strictGeoOnly && !isPolicyGeo && !isCommodities) {
+    return null
+  }
+
+  const matchCount =
+    Number(isCentralBank) +
+    Number(isMacro) +
+    Number(isPolicyGeo) +
+    Number(isCommodities) +
+    Number(isMarkets)
+
+  // Every story (even from authorized sources) must relate to markets/economy/macro/geopolitics
+  if (!isFf && matchCount === 0) return null
+
+  // For Policy & Geo without explicit economic/market keyword, ensure clear market-relevant geo trigger
   if (
-    /\b(eur\/usd|eurusd|gbp\/usd|gbpusd|usd\/jpy|usdjpy|aud\/usd|usd\/cad|usd\/chf|nzd\/usd|eur\/gbp|forex|fx|dollar index|dxy|greenback|yen|euro|sterling|swiss franc|loonie)\b/.test(
+    !isFf &&
+    isPolicyGeo &&
+    !isCentralBank &&
+    !isMacro &&
+    !isCommodities &&
+    !isMarkets &&
+    !/\b(tariff|sanction|war|airstrike|missile|ceasefire|hormuz|red sea|trade|oil|gold|china|iran|ukraine|russia|shutdown|debt|lng)\b/i.test(
       text,
     )
   ) {
-    return 'Forex'
+    return null
   }
-  if (
-    /\b(gold|silver|xau|crude|oil|brent|wti|opec|natural gas|copper|commodity|commodities|hormuz|mine)\b/.test(
-      text,
-    )
-  ) {
-    return 'Commodities'
+
+  let topic: StoryTopic = 'Markets'
+  if (isCentralBank && (CENTRAL_BANK_RE.test(entry.title) || !isCommodities)) {
+    topic = 'Central Banks'
+  } else if (isCommodities && COMMODITIES_RE.test(entry.title)) {
+    topic = 'Commodities'
+  } else if (isMacro && (MACRO_RE.test(entry.title) || !isPolicyGeo)) {
+    topic = 'Macro'
+  } else if (isPolicyGeo) {
+    topic = 'Policy & Geo'
+  } else if (isCommodities) {
+    topic = 'Commodities'
+  } else {
+    topic = 'Markets'
   }
-  if (
-    /\b(nvidia|apple|microsoft|alphabet|google|meta|amazon|tesla|openai|anthropic|s&p 500|nasdaq|dow|stock|shares|equity|equities|10-q|earnings|ipo)\b/.test(
-      text,
-    )
-  ) {
-    return 'Equities'
-  }
-  return 'Economy'
+
+  const horizon = inferHorizon(text, topic)
+  const impact = inferImpact(text, isFf)
+
+  let score = isFf ? 18 : 12
+  if (impact === 'high') score += 30
+  else if (impact === 'medium') score += 16
+  if (isCentralBank) score += 20
+  if (isMacro) score += 16
+  if (isPolicyGeo) score += 16
+  if (isCommodities) score += 14
+  if (summary.length >= 60) score += 6
+
+  return { topic, horizon, impact, score }
 }
 
-function computeHotScore(story: Omit<MarketStory, 'hotScore'>, nowMs: number): number {
-  const ageHours = Math.max(0, (nowMs - story.timestamp * 1000) / (3600 * 1000))
-  const recencyScore = Math.max(0, 64 - ageHours * 2.1)
-
-  const haystack = `${story.title} ${story.summary}`.toLowerCase()
-  let keywordScore = 0
-  for (const kw of HIGH_SIGNAL_KEYWORDS) {
-    if (haystack.includes(kw)) keywordScore += 7
+function inferGoldBias(title: string, summary: string, topic: StoryTopic): GoldBias {
+  if (topic === 'Markets' && !/\b(gold|xau|bullion|fed|rate|yield|dollar|dxy|war|tariff)\b/i.test(title)) {
+    return 'watch'
   }
-  keywordScore = Math.min(35, keywordScore)
-
-  const summaryBonus = story.summary.length >= 80 ? 22 : story.summary.length > 0 ? 10 : 0
-  const imageBonus = story.imageUrl ? 12 : 0
-  const catLower = story.ffCategory.toLowerCase()
-  const ffCatBonus =
-    catLower.includes('high impact')
-      ? 14
-      : catLower.includes('medium impact')
-        ? 9
-        : catLower.includes('fundamental')
-          ? 8
-          : catLower.includes('breaking')
-            ? 6
-            : 2
-
-  return (
-    Math.round((recencyScore + keywordScore + summaryBonus + imageBonus + ffCatBonus) * 10) / 10
-  )
+  const text = `${title} ${summary}`
+  const bull = BULLISH_GOLD_RE.test(text)
+  const bear = BEARISH_GOLD_RE.test(text)
+  if (bull && !bear) return 'bullish'
+  if (bear && !bull) return 'bearish'
+  return 'watch'
 }
 
-function normalizeFfCategory(raw: string): string {
-  const cleaned = cleanText(raw)
-    .replace(/([a-z])([A-Z])/g, '$1 · $2')
-    .trim()
-  return cleaned || 'Market News'
-}
-
-function extractSourceLabel(fromHref: string | null, fromText: string | null, hasTwitter: boolean): {
-  sourceDomain: string
-  sourceUrl: string | null
-} {
-  if (fromText) {
-    const label = cleanText(fromText)
-      .replace(/^From\s+/i, '')
-      .trim()
-    if (label) {
-      return {
-        sourceDomain: label,
-        sourceUrl: fromHref ? decodeEntities(fromHref) : null,
-      }
-    }
-  }
-  if (fromHref) {
-    try {
-      const parsed = new URL(decodeEntities(fromHref))
-      return {
-        sourceDomain: parsed.hostname.replace(/^www\./i, ''),
-        sourceUrl: parsed.toString(),
-      }
-    } catch {
-      // Ignore malformed href
-    }
-  }
-  if (hasTwitter) {
-    return { sourceDomain: 'x.com', sourceUrl: null }
-  }
-  return { sourceDomain: 'forexfactory.com', sourceUrl: null }
-}
-
-async function loadMetaCache(): Promise<Map<string, EnrichedFfMeta>> {
-  if (metaMemoryCache) return metaMemoryCache
-  const map = new Map<string, EnrichedFfMeta>()
-  try {
-    const raw = await fs.readFile(STORY_META_CACHE_PATH, 'utf8')
-    const parsed = JSON.parse(raw) as Record<string, EnrichedFfMeta>
-    if (parsed && typeof parsed === 'object') {
-      const cutoff = Date.now() - 7 * 24 * 3600 * 1000
-      for (const [k, v] of Object.entries(parsed)) {
-        if (v && typeof v.ffUrl === 'string' && v.resolvedAt > cutoff) {
-          map.set(k, v)
-        }
-      }
-    }
-  } catch {
-    // Cache doesn't exist yet
-  }
-  metaMemoryCache = map
-  return map
-}
-
-async function saveMetaCache(map: Map<string, EnrichedFfMeta>): Promise<void> {
-  try {
-    const obj: Record<string, EnrichedFfMeta> = {}
-    // Keep up to 160 newest entries
-    const entries = Array.from(map.entries())
-      .sort((a, b) => b[1].resolvedAt - a[1].resolvedAt)
-      .slice(0, 160)
-    for (const [k, v] of entries) {
-      obj[k] = v
-    }
-    await fs.writeFile(STORY_META_CACHE_PATH, JSON.stringify(obj), 'utf8')
-  } catch {
-    // Non-fatal
-  }
-}
-
-async function readFeedDiskCache(): Promise<CachedStoriesFeed | null> {
+async function readFeedDiskCache(): Promise<CachedFeed | null> {
   try {
     const raw = await fs.readFile(FEED_DISK_CACHE_PATH, 'utf8')
-    const parsed = JSON.parse(raw) as CachedStoriesFeed
-    if (
-      parsed &&
-      Array.isArray(parsed.stories) &&
-      Array.isArray(parsed.hotStories) &&
-      typeof parsed.expiresAt === 'number'
-    ) {
+    const parsed = JSON.parse(raw) as CachedFeed
+    if (parsed && Array.isArray(parsed.stories) && typeof parsed.expiresAt === 'number') {
       return parsed
     }
     return null
@@ -316,7 +388,7 @@ async function readFeedDiskCache(): Promise<CachedStoriesFeed | null> {
   }
 }
 
-async function writeFeedDiskCache(entry: CachedStoriesFeed): Promise<void> {
+async function writeFeedDiskCache(entry: CachedFeed): Promise<void> {
   try {
     await fs.writeFile(FEED_DISK_CACHE_PATH, JSON.stringify(entry), 'utf8')
   } catch {
@@ -324,227 +396,77 @@ async function writeFeedDiskCache(entry: CachedStoriesFeed): Promise<void> {
   }
 }
 
-async function resolveAndEnrichFfStory(entry: RawFfRssEntry): Promise<EnrichedFfMeta | null> {
-  try {
-    const gnRes = await fetch(entry.gnUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      },
-      signal: AbortSignal.timeout(5000),
-    })
-    if (!gnRes.ok) return null
-    const gnHtml = await gnRes.text()
-
-    const sig = gnHtml.match(/data-n-a-sg="([^"]+)"/)?.[1]
-    const ts = gnHtml.match(/data-n-a-ts="([^"]+)"/)?.[1]
-    const id = gnHtml.match(/data-n-a-id="([^"]+)"/)?.[1]
-    if (!sig || !ts || !id) return null
-
-    const body = new URLSearchParams({
-      'f.req': JSON.stringify([
-        [
-          [
-            'Fbv4je',
-            JSON.stringify([
-              'garturlreq',
-              [
-                ['en-US', 'US', ['FINANCE_TOP_INDICES', 'WEB_TEST_1_0_0'], null, null, 1, 1, 'US:en', null, 180, null, null, null, null, null, 0, null, null, [1608992183, 723341000]],
-                'en-US',
-                'US',
-                1,
-                [2, 3, 4, 8],
-                1,
-                0,
-                '655000234',
-                0,
-                0,
-                null,
-                0,
-              ],
-              id,
-              Number(ts),
-              sig,
-            ]),
-            null,
-            'generic',
-          ],
-        ],
-      ]),
-    })
-
-    const batchRes = await fetch(
-      'https://news.google.com/_/DotsSplashUi/data/batchexecute?rpcids=Fbv4je',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        },
-        body,
-        signal: AbortSignal.timeout(5000),
-      },
-    )
-    if (!batchRes.ok) return null
-
-    const batchTxt = await batchRes.text()
-    const payloadLine = batchTxt.split('\n').find((line) => line.startsWith('[['))
-    if (!payloadLine) return null
-
-    const outer = JSON.parse(payloadLine) as unknown[][]
-    const innerRaw = outer?.[0]?.[2]
-    if (typeof innerRaw !== 'string') return null
-    const inner = JSON.parse(innerRaw) as unknown[]
-    const resolvedUrl = typeof inner?.[1] === 'string' ? inner[1] : ''
-    if (!resolvedUrl || !resolvedUrl.includes('forexfactory.com/news/')) return null
-
-    const canonicalFfUrl = resolvedUrl.replace(/\/amp\/?$/i, '')
-    const ampUrl = resolvedUrl.endsWith('/amp')
-      ? resolvedUrl
-      : `${canonicalFfUrl.replace(/\/$/, '')}/amp`
-    const ampCdnUrl = ampUrl.replace(
-      /^https?:\/\//i,
-      'https://www-forexfactory-com.cdn.ampproject.org/c/s/',
-    )
-
-    const ampRes = await fetch(ampCdnUrl, {
-      signal: AbortSignal.timeout(5500),
-    })
-
-    if (!ampRes.ok) {
-      return {
-        ffUrl: canonicalFfUrl,
-        sourceUrl: null,
-        sourceDomain: 'forexfactory.com',
-        summary: '',
-        imageUrl: null,
-        mediaType: 'article',
-        ffCategory: 'Market News',
-        postedTimestamp: null,
-        resolvedAt: Date.now(),
-      }
-    }
-
-    const ampHtml = await ampRes.text()
-    const storySection = ampHtml.match(/<section class=story>[\s\S]*?<\/section>/i)?.[0] ?? ''
-    const statsSection = ampHtml.match(/<section class=stats>[\s\S]*?<\/section>/i)?.[0] ?? ''
-
-    const fromMatch = storySection.match(
-      /<a\b[^>]*class=(?:"from"|from)[^>]*href=(?:"([^"]+)"|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/i,
-    )
-    const fromHref = fromMatch?.[1] ?? fromMatch?.[2] ?? null
-    const fromText = fromMatch?.[3] ?? null
-
-    const tweetIdMatch = storySection.match(
-      /<amp-twitter[^>]*data-tweetid=(?:"([^"]+)"|([^\s>]+))/i,
-    )
-    const tweetId = tweetIdMatch?.[1] ?? tweetIdMatch?.[2] ?? null
-
-    const ytMatch = storySection.match(
-      /<amp-youtube[^>]*data-videoid=(?:"([^"]+)"|([^\s>]+))/i,
-    )
-    const youtubeId = ytMatch?.[1] ?? ytMatch?.[2] ?? null
-
-    const { sourceDomain, sourceUrl } = extractSourceLabel(
-      fromHref,
-      fromText,
-      Boolean(tweetId),
-    )
-
-    const resolvedSourceUrl =
-      sourceUrl || (tweetId ? `https://x.com/i/web/status/${tweetId}` : null)
-
-    const thumbMatch = storySection.match(
-      /src=["']?(https:\/\/assets-faireconomy-media\.cdn\.ampproject\.org\/i\/s\/assets\.faireconomy\.media\/nfs\/(?:public|npd)\/[^"'\s>]+)["']?/i,
-    )
-    const imageUrl =
-      thumbMatch?.[1] ??
-      (youtubeId ? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg` : null)
-
-    const videoCaption =
-      storySection.match(/<p\b[^>]*class="video-caption[^"]*"[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? ''
-    const articleParagraph =
-      storySection.match(/<p\b[^>]*style="font-size:\s*13\.44px[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? ''
-
-    let summary = cleanText(videoCaption || articleParagraph)
-    if (summary.length > 360) {
-      summary = `${summary.slice(0, 357).replace(/\s+\S*$/, '')}…`
-    }
-
-    const rawCat = statsSection.match(/Category:\s*([^<\n]+)/i)?.[1] ?? ''
-    const ffCategory = normalizeFfCategory(rawCat)
-
-    const postedSecStr = statsSection.match(/timestamp-seconds=(\d+)/i)?.[1]
-    const postedTimestamp = postedSecStr ? Number(postedSecStr) : null
-
-    const mediaType: 'article' | 'video' =
-      youtubeId || /youtube\.com|youtu\.be|vimeo\.com/i.test(resolvedSourceUrl ?? '')
-        ? 'video'
-        : 'article'
-
-    return {
-      ffUrl: canonicalFfUrl,
-      sourceUrl: resolvedSourceUrl,
-      sourceDomain,
-      summary,
-      imageUrl,
-      mediaType,
-      ffCategory,
-      postedTimestamp: Number.isFinite(postedTimestamp) ? postedTimestamp : null,
-      resolvedAt: Date.now(),
-    }
-  } catch {
-    return null
-  }
-}
-
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let nextIndex = 0
-
-  async function worker() {
-    while (nextIndex < items.length) {
-      const idx = nextIndex
-      nextIndex += 1
-      results[idx] = await fn(items[idx])
-    }
-  }
-
-  const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker())
-  await Promise.all(workers)
-  return results
-}
-
-function parseGoogleFfRss(xml: string, nowMs: number): RawFfRssEntry[] {
+function parseRssFeed(xml: string, spec: FeedSpec, nowMs: number): RawRssEntry[] {
   const blocks = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? []
-  const out: RawFfRssEntry[] = []
+  const out: RawRssEntry[] = []
 
   for (const block of blocks) {
     const rawTitle = cleanText(extractTag(block, 'title'))
-    const title = rawTitle.replace(/\s*-\s*Forex Factory$/i, '').trim()
-    if (!title) continue
+    const rawSource = cleanText(extractTag(block, 'source'))
+    let strippedTitle = rawTitle
+
+    if (spec.mode === 'gn_ff') {
+      strippedTitle = rawTitle.replace(/\s*-\s*Forex Factory$/i, '').trim()
+    } else if (spec.mode === 'gn_wire' && rawSource && rawTitle.endsWith(` - ${rawSource}`)) {
+      strippedTitle = rawTitle.slice(0, -(` - ${rawSource}`).length).trim()
+    }
+
+    if (!strippedTitle) continue
 
     const link = decodeEntities(extractTag(block, 'link')).trim()
     if (!link || !/^https?:\/\//i.test(link)) continue
 
     const guid = cleanText(extractTag(block, 'guid')) || link
-    const pubMs = Date.parse(extractTag(block, 'pubDate').trim())
+    const pubMs = parseRssTimestampMs(extractTag(block, 'pubDate'))
     if (!Number.isFinite(pubMs)) continue
-    if (nowMs - pubMs > 8 * 24 * 3600 * 1000) continue
+
+    // Strictly reject items older than MAX_AGE_MS or more than 1h in the future
+    if (nowMs - pubMs > MAX_AGE_MS) continue
     if (pubMs - nowMs > 3600 * 1000) continue
 
-    out.push({ guid, gnUrl: link, title, publishedAtMs: pubMs })
+    const rawSourceName =
+      spec.mode === 'direct'
+        ? spec.name
+        : spec.mode === 'gn_ff'
+          ? 'Forex Factory'
+          : rawSource
+
+    if (!rawSourceName || !AUTHORIZED_SOURCE_RE.test(rawSourceName)) continue
+
+    let summary = cleanText(extractTag(block, 'description'))
+    if (summary === strippedTitle || summary.startsWith(strippedTitle)) {
+      summary = ''
+    }
+    if (summary.length > 260) {
+      summary = `${summary.slice(0, 257).replace(/\s+\S*$/, '')}…`
+    }
+
+    out.push({
+      guid,
+      link,
+      title: strippedTitle,
+      summary,
+      sourceLabel: canonicalSourceName(rawSourceName),
+      publishedAtMs: pubMs,
+      mode: spec.mode,
+      strictGeoOnly: spec.strictGeoOnly,
+    })
   }
 
   return out
 }
 
-async function fetchForexFactoryStories(forceRefresh: boolean): Promise<CachedStoriesFeed> {
+function normalizeHeadlineKey(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2)
+    .slice(0, 7)
+    .join(' ')
+}
+
+async function fetchHighImpactStories(forceRefresh: boolean): Promise<CachedFeed> {
   const nowMs = Date.now()
 
   if (!forceRefresh && memoryFeedCache && memoryFeedCache.expiresAt > nowMs) {
@@ -572,115 +494,96 @@ async function fetchForexFactoryStories(forceRefresh: boolean): Promise<CachedSt
   inFlightFetch = (async () => {
     try {
       const settled = await Promise.allSettled(
-        FF_DISCOVERY_FEEDS.map(async (url) => {
-          const res = await fetch(url, {
+        STORY_FEEDS.map(async (feed) => {
+          const res = await fetch(feed.url, {
             headers: {
               Accept: 'application/rss+xml, application/xml, text/xml, */*',
               'User-Agent':
                 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
             },
-            signal: AbortSignal.timeout(8000),
+            signal: AbortSignal.timeout(7000),
           })
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
-          return parseGoogleFfRss(await res.text(), nowMs)
+          return parseRssFeed(await res.text(), feed, nowMs)
         }),
       )
 
-      const rawMap = new Map<string, RawFfRssEntry>()
+      const deduped = new Map<string, RawRssEntry>()
       for (const result of settled) {
         if (result.status !== 'fulfilled') continue
         for (const item of result.value) {
-          const normTitle = item.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-          const existing = rawMap.get(normTitle)
-          if (!existing || item.publishedAtMs > existing.publishedAtMs) {
-            rawMap.set(normTitle, item)
+          if (NON_NEWS_TITLE_RE.test(item.title) || NOISE_REJECT_RE.test(item.title)) continue
+          const key = normalizeHeadlineKey(item.title)
+          if (!key) continue
+          const existing = deduped.get(key)
+          if (!existing) {
+            deduped.set(key, item)
+            continue
+          }
+          // Prefer direct publisher RSS over Google News wrappers so timestamps are exact
+          const itemPriority = item.mode === 'direct' ? 3 : item.mode === 'gn_wire' ? 2 : 1
+          const existingPriority =
+            existing.mode === 'direct' ? 3 : existing.mode === 'gn_wire' ? 2 : 1
+          if (
+            itemPriority > existingPriority ||
+            (itemPriority === existingPriority && item.publishedAtMs > existing.publishedAtMs)
+          ) {
+            deduped.set(key, item)
           }
         }
       }
 
-      if (rawMap.size === 0) {
+      if (deduped.size === 0) {
         if (memoryFeedCache && memoryFeedCache.stories.length > 0) {
           return memoryFeedCache
         }
-        throw new Error('Unable to fetch Forex Factory news stories right now.')
+        throw new Error('Unable to fetch authorized market stories right now.')
       }
 
-      const sortedRaw = Array.from(rawMap.values())
-        .sort((a, b) => b.publishedAtMs - a.publishedAtMs)
-        .slice(0, 90)
+      const candidates = Array.from(deduped.values()).sort(
+        (a, b) => b.publishedAtMs - a.publishedAtMs,
+      )
 
-      const metaCache = await loadMetaCache()
-      const toEnrich = sortedRaw
-        .slice(0, ENRICH_TOP_COUNT)
-        .filter((entry) => !metaCache.has(entry.guid))
+      const stories: MarketStory[] = []
+      const nowSec = Math.floor(nowMs / 1000)
 
-      if (toEnrich.length > 0) {
-        const enrichedList = await mapWithConcurrency(
-          toEnrich,
-          ENRICH_CONCURRENCY,
-          resolveAndEnrichFfStory,
-        )
-        let added = 0
-        enrichedList.forEach((meta, idx) => {
-          if (meta) {
-            metaCache.set(toEnrich[idx].guid, meta)
-            added += 1
-          }
-        })
-        if (added > 0) {
-          await saveMetaCache(metaCache)
-        }
-      }
+      for (const entry of candidates) {
+        const timestamp = Math.floor(entry.publishedAtMs / 1000)
+        const ageMs = nowMs - timestamp * 1000
+        if (ageMs > MAX_AGE_MS || timestamp - nowSec > 3600) continue
 
-      const stories: MarketStory[] = sortedRaw.map((entry) => {
-        const meta = metaCache.get(entry.guid)
-        const timestamp = meta?.postedTimestamp ?? Math.floor(entry.publishedAtMs / 1000)
-        const publishedAt = new Date(timestamp * 1000).toISOString()
-        const ffCategory = meta?.ffCategory ?? 'Market News'
-        const summary = meta?.summary ?? ''
-        const category = inferCategory(entry.title, summary, ffCategory)
+        const summary = entry.summary
+        const classified = classifyMarketStory(entry, summary)
+        if (!classified) continue
 
-        const base: Omit<MarketStory, 'hotScore'> = {
-          id: meta?.ffUrl ?? entry.guid,
+        const ageHours = Math.max(0, ageMs / (3600 * 1000))
+        const recencyScore = Math.max(0, 60 - ageHours * 1.35)
+
+        stories.push({
+          id: entry.guid,
           title: entry.title,
-          url: meta?.ffUrl ?? entry.gnUrl,
-          sourceUrl: meta?.sourceUrl ?? null,
-          sourceDomain: meta?.sourceDomain ?? 'forexfactory.com',
-          sourceName: 'Forex Factory',
-          category,
-          ffCategory,
-          publishedAt,
+          url: entry.link,
+          sourceName: entry.sourceLabel,
+          topic: classified.topic,
+          horizon: classified.horizon,
+          impact: classified.impact,
+          goldBias: inferGoldBias(entry.title, summary, classified.topic),
+          publishedAt: new Date(timestamp * 1000).toISOString(),
           timestamp,
           summary,
-          imageUrl: meta?.imageUrl ?? null,
-          mediaType: meta?.mediaType ?? 'article',
-        }
+          impactScore: Math.round((recencyScore + classified.score) * 10) / 10,
+        })
+      }
 
-        return {
-          ...base,
-          hotScore: computeHotScore(base, nowMs),
-        }
-      })
+      // Strictly newest-first by authentic publication timestamp
+      stories.sort((a, b) => b.timestamp - a.timestamp || b.impactScore - a.impactScore)
 
-      stories.sort((a, b) => b.timestamp - a.timestamp || b.hotScore - a.hotScore)
-
-      const recentWithSummary = stories
-        .filter((s) => s.summary.length >= 40)
-        .sort((a, b) => b.hotScore - a.hotScore || b.timestamp - a.timestamp)
-
-      const hotStories =
-        recentWithSummary.length >= 6
-          ? recentWithSummary.slice(0, 6)
-          : [...stories]
-              .sort((a, b) => b.hotScore - a.hotScore || b.timestamp - a.timestamp)
-              .slice(0, 6)
-
-      const fresh: CachedStoriesFeed = {
+      const trimmed = stories.slice(0, 120)
+      const fresh: CachedFeed = {
         fetchedAt: new Date().toISOString(),
         fetchedAtMs: Date.now(),
         expiresAt: Date.now() + FEED_CACHE_TTL_MS,
-        stories,
-        hotStories,
+        stories: trimmed,
       }
 
       memoryFeedCache = fresh
@@ -703,22 +606,18 @@ export async function getMarketStories(options?: {
   forceRefresh?: boolean
 }): Promise<MarketStoriesResult> {
   try {
-    const cached = await fetchForexFactoryStories(Boolean(options?.forceRefresh))
+    const cached = await fetchHighImpactStories(Boolean(options?.forceRefresh))
     return {
       ok: true,
       fetchedAt: cached.fetchedAt,
-      source: 'Forex Factory',
       stories: cached.stories,
-      hotStories: cached.hotStories,
     }
   } catch (err) {
     return {
       ok: false,
       fetchedAt: new Date().toISOString(),
-      source: 'Forex Factory',
       stories: [],
-      hotStories: [],
-      error: err instanceof Error ? err.message : 'Unable to load Forex Factory stories.',
+      error: err instanceof Error ? err.message : 'Unable to load authorized market stories.',
     }
   }
 }

@@ -1,41 +1,50 @@
-export type StoryCategory = 'Forex' | 'Economy' | 'Commodities' | 'Equities'
+export type StoryTopic =
+  | 'Central Banks'
+  | 'Macro'
+  | 'Policy & Geo'
+  | 'Commodities'
+  | 'Markets'
+
+export type StoryHorizon = 'short' | 'mid' | 'long'
+export type StoryImpact = 'high' | 'medium' | 'low'
+export type GoldBias = 'bullish' | 'bearish' | 'watch'
 
 export interface MarketStory {
   id: string
   title: string
   url: string
-  sourceUrl?: string | null
-  sourceDomain: string
   sourceName: string
-  category: StoryCategory
-  ffCategory?: string
+  topic: StoryTopic
+  horizon: StoryHorizon
+  impact: StoryImpact
+  goldBias: GoldBias
   publishedAt: string
   timestamp: number
   summary: string
-  imageUrl: string | null
-  mediaType: 'article' | 'video'
-  hotScore: number
+  impactScore: number
 }
 
 export interface MarketStoriesResult {
   ok: boolean
   fetchedAt: string
-  source?: 'Forex Factory'
   stories: MarketStory[]
-  hotStories: MarketStory[]
   error?: string
 }
 
-export const STORY_CATEGORIES: ('All' | StoryCategory)[] = [
+export const STORY_TOPICS: ('All' | StoryTopic)[] = [
   'All',
-  'Forex',
-  'Economy',
+  'Central Banks',
+  'Macro',
+  'Policy & Geo',
   'Commodities',
-  'Equities',
+  'Markets',
 ]
 
-const CLIENT_CACHE_KEY = 'ta:ff-stories:v2'
-const CLIENT_CACHE_TTL_MS = 60 * 1000
+export const STORY_HORIZONS: ('all' | StoryHorizon)[] = ['all', 'short', 'mid', 'long']
+export const STORY_IMPACTS: ('all' | StoryImpact)[] = ['all', 'high', 'medium', 'low']
+
+const CLIENT_CACHE_KEY = 'ta:ff-stories:v6-authorized'
+const CLIENT_CACHE_TTL_MS = 90 * 1000
 
 function readClientCache(): MarketStoriesResult | null {
   try {
@@ -158,18 +167,15 @@ export function formatStoryRelativeTime(timestampSec: number, nowMs: number = Da
   if (diffSec < 60) return 'Just now'
   const totalMinutes = Math.floor(diffSec / 60)
   if (totalMinutes < 60) {
-    return `${totalMinutes} min ago`
+    return `${totalMinutes}m ago`
   }
   const hours = Math.floor(totalMinutes / 60)
   const mins = totalMinutes % 60
   if (hours < 24) {
-    if (hours < 3 && mins > 0) {
-      return `${hours} hr ${mins} min ago`
-    }
-    return `${hours} hr ago`
+    return hours < 3 && mins > 0 ? `${hours}h ${mins}m ago` : `${hours}h ago`
   }
   const days = Math.floor(hours / 24)
-  return days === 1 ? '1 day ago' : `${days} days ago`
+  return days === 1 ? '1d ago' : `${days}d ago`
 }
 
 export function formatStoryKarachiClock(publishedAt: string): string {
@@ -177,8 +183,6 @@ export function formatStoryKarachiClock(publishedAt: string): string {
   if (Number.isNaN(dt.getTime())) return ''
   return new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Karachi',
-    month: 'short',
-    day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,

@@ -147,6 +147,12 @@ export function subscribeNotes(
           updatedAt: data.updatedAt ?? '',
           seeded: data.seeded,
           imageIds: data.imageIds,
+          planText: data.planText ?? '',
+          planBias: data.planBias ?? '',
+          planUpdatedAt: data.planUpdatedAt ?? '',
+          planImageIds: data.planImageIds,
+          planFollowed: data.planFollowed ?? '',
+          planReviewedAt: data.planReviewedAt ?? '',
         }
       })
       next(notes)
@@ -321,48 +327,75 @@ async function writeNote(
   date: string,
   note: Note,
   previousImageIds: string[] = [],
+  previousPlanImageIds: string[] = [],
 ) {
   let imageIds = note.imageIds ?? previousImageIds
-  let pending: PendingImage[] = []
+  let pendingNote: PendingImage[] = []
 
   if (note.images !== undefined) {
     imageIds = imageIdsFor(accountId, date, note.images)
-    pending = collectNewImages(accountId, date, note.images, previousImageIds)
+    pendingNote = collectNewImages(accountId, date, note.images, previousImageIds)
   }
 
-  const operations: WriteOperation[] = pending.map((image) => ({
+  let planImageIds = note.planImageIds ?? previousPlanImageIds
+  let pendingPlan: PendingImage[] = []
+
+  if (note.planImages !== undefined) {
+    planImageIds = imageIdsFor(accountId, date, note.planImages)
+    pendingPlan = collectNewImages(accountId, date, note.planImages, previousPlanImageIds)
+  }
+
+  const pendingMap = new Map<string, string>()
+  pendingNote.forEach((image) => pendingMap.set(image.id, image.data))
+  pendingPlan.forEach((image) => pendingMap.set(image.id, image.data))
+
+  const operations: WriteOperation[] = Array.from(pendingMap, ([id, data]) => ({
     type: 'set' as const,
-    ref: doc(imagesCol(uid), image.id),
+    ref: doc(imagesCol(uid), id),
     data: {
       accountId,
       date,
-      data: image.data,
+      data,
       createdAt: new Date().toISOString(),
     },
   }))
 
-  previousImageIds
-    .filter((id) => !imageIds.includes(id))
-    .forEach((id) => operations.push({ type: 'delete', ref: doc(imagesCol(uid), id) }))
+  const activeIds = new Set([...imageIds, ...planImageIds])
+  const deletedIds = new Set(
+    [...previousImageIds, ...previousPlanImageIds].filter((id) => !activeIds.has(id)),
+  )
+  deletedIds.forEach((id) => operations.push({ type: 'delete', ref: doc(imagesCol(uid), id) }))
 
   if (operations.length) await commit(operations)
 
   await setDoc(doc(notesCol(uid), noteDocId(accountId, date)), {
     accountId,
     date,
-    text: note.text,
-    updatedAt: note.updatedAt,
+    text: note.text ?? '',
+    updatedAt: note.updatedAt ?? '',
     seeded: note.seeded ?? false,
     imageIds,
+    planText: note.planText ?? '',
+    planBias: note.planBias ?? '',
+    planUpdatedAt: note.planUpdatedAt ?? '',
+    planImageIds,
+    planFollowed: note.planFollowed ?? '',
+    planReviewedAt: note.planReviewedAt ?? '',
   })
 }
 
 function noteSignature(note: Note) {
   return JSON.stringify({
-    text: note.text,
-    updatedAt: note.updatedAt,
+    text: note.text ?? '',
+    updatedAt: note.updatedAt ?? '',
     seeded: note.seeded ?? false,
     imageIds: note.imageIds ?? null,
+    planText: note.planText ?? '',
+    planBias: note.planBias ?? '',
+    planUpdatedAt: note.planUpdatedAt ?? '',
+    planImageIds: note.planImageIds ?? null,
+    planFollowed: note.planFollowed ?? '',
+    planReviewedAt: note.planReviewedAt ?? '',
   })
 }
 
@@ -385,18 +418,23 @@ export async function syncNotes(uid: string, previous: NotesByAccount, next: Not
     if (
       old &&
       entry.note.images === undefined &&
+      entry.note.planImages === undefined &&
       noteSignature(old.note) === noteSignature(entry.note)
     ) {
       continue
     }
     const previousIds =
       old?.note.imageIds ?? imageIdsFor(entry.accountId, entry.date, old?.note.images)
-    await writeNote(uid, entry.accountId, entry.date, entry.note, previousIds)
+    const previousPlanIds =
+      old?.note.planImageIds ?? imageIdsFor(entry.accountId, entry.date, old?.note.planImages)
+    await writeNote(uid, entry.accountId, entry.date, entry.note, previousIds, previousPlanIds)
   }
 
   for (const [key, entry] of before) {
     if (after.has(key)) continue
-    const ids = entry.note.imageIds ?? imageIdsFor(entry.accountId, entry.date, entry.note.images)
+    const noteIds = entry.note.imageIds ?? imageIdsFor(entry.accountId, entry.date, entry.note.images)
+    const planIds = entry.note.planImageIds ?? imageIdsFor(entry.accountId, entry.date, entry.note.planImages)
+    const ids = Array.from(new Set([...noteIds, ...planIds]))
     await deleteDoc(doc(notesCol(uid), noteDocId(entry.accountId, entry.date)))
     if (ids.length) {
       await commit(ids.map((id) => ({ type: 'delete' as const, ref: doc(imagesCol(uid), id) })))
@@ -411,9 +449,11 @@ export function notesForCache(notes: NotesByAccount): NotesByAccount {
     const next: Record<string, Note> = {}
     Object.entries(accountNotes ?? {}).forEach(([date, note]) => {
       const remoteImages = note.images?.filter((image) => !image.startsWith('data:'))
+      const remotePlanImages = note.planImages?.filter((image) => !image.startsWith('data:'))
       next[date] = {
         ...note,
         images: remoteImages && remoteImages.length ? remoteImages : undefined,
+        planImages: remotePlanImages && remotePlanImages.length ? remotePlanImages : undefined,
       }
     })
     result[accountId] = next

@@ -38,15 +38,15 @@ export function rangeCutoff(key: string): string {
 
 export function filterByRange(trades: Trade[], key: string): Trade[] {
   const cutoff = rangeCutoff(key)
-  const today = todayISO()
-  return trades.filter((trade) => trade.date <= today && (!cutoff || trade.date >= cutoff))
+  const ceiling = dateToISO(addDays(startOfDay(new Date()), 1))
+  return trades.filter((trade) => trade.date <= ceiling && (!cutoff || trade.date >= cutoff))
 }
 
 export function filterByDateRange(trades: Trade[], from: string, to: string): Trade[] {
-  const today = todayISO()
+  const ceiling = dateToISO(addDays(startOfDay(new Date()), 1))
   const lower = from && to && from > to ? to : from
   const upper = from && to && from > to ? from : to
-  const end = upper && upper <= today ? upper : today
+  const end = upper && upper <= ceiling ? upper : ceiling
   return trades.filter((trade) => {
     if (!trade.date || trade.date > end) return false
     return !lower || trade.date >= lower

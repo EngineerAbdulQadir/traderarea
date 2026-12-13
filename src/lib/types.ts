@@ -87,6 +87,9 @@ export interface Trade {
   ticket?: string
 }
 
+export type PlanBias = 'Long' | 'Short' | 'Neutral' | ''
+export type PlanFollowed = 'yes' | 'no' | 'skipped' | ''
+
 export interface Note {
   text: string
   updatedAt: string
@@ -95,6 +98,20 @@ export interface Note {
   images?: string[]
   /** Firestore ids of screenshot documents (cloud mode). */
   imageIds?: string[]
+  /** Pre-trade plan text written before entering trades. */
+  planText?: string
+  /** Optional directional bias set in the pre-trade plan. */
+  planBias?: PlanBias
+  /** Timestamp when the pre-trade plan was last updated. */
+  planUpdatedAt?: string
+  /** Pre-trade plan chart screenshots resolved for display. */
+  planImages?: string[]
+  /** Firestore ids of pre-trade plan screenshot documents (cloud mode). */
+  planImageIds?: string[]
+  /** Next-day review tracking whether the pre-trade plan was followed. */
+  planFollowed?: PlanFollowed
+  /** Timestamp when plan follow-through was recorded. */
+  planReviewedAt?: string
 }
 
 export type AccountNotes = Record<string, Note>

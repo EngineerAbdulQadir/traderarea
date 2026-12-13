@@ -1,5 +1,19 @@
-import type { Account, AccountNotes, Trade } from '@/lib/types'
+import type { Account, AccountNotes, Note, Trade } from '@/lib/types'
 import { formatShortDate } from '@/lib/dates'
+
+export function hasNoteContent(note: Note | undefined): boolean {
+  if (!note) return false
+  return Boolean(note.text?.trim() || note.images?.length || note.imageIds?.length)
+}
+
+export function hasPlanContent(note: Note | undefined): boolean {
+  if (!note) return false
+  return Boolean(note.planText?.trim() || note.planImages?.length || note.planImageIds?.length)
+}
+
+export function hasJournalEntry(note: Note | undefined): boolean {
+  return hasNoteContent(note) || hasPlanContent(note)
+}
 
 export function seedDemoNotes(trades: Trade[]): AccountNotes {
   const days = Array.from(new Set(trades.map((trade) => trade.date))).sort()

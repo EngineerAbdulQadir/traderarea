@@ -15,6 +15,8 @@ import type {
   BrokerMode,
   Note,
   NotesByAccount,
+  PlanBias,
+  PlanFollowed,
   Platform,
   Rules,
   Stage,
@@ -96,6 +98,7 @@ interface TradeEditorState {
 interface DayReviewState {
   date: string
   editNote?: boolean
+  editPlan?: boolean
 }
 
 export interface AccountUpdatePatch {
@@ -156,6 +159,8 @@ interface AppContextValue {
   importTrades: (trades: Trade[]) => void
   deleteTrade: (id: string) => void
   saveNote: (accountId: string, date: string, text: string, images?: string[]) => void
+  savePlan: (accountId: string, date: string, planText: string, planImages?: string[], planBias?: PlanBias) => void
+  savePlanReview: (accountId: string, date: string, planFollowed: PlanFollowed) => void
   journalRevision: number
   challengeOpen: boolean
   editingAccount: Account | null
@@ -171,7 +176,7 @@ interface AppContextValue {
   openTradeEditor: (options?: { trade?: Trade | null; accountId?: string }) => void
   closeTradeEditor: () => void
   dayReview: DayReviewState | null
-  openDayReview: (date: string, options?: { editNote?: boolean }) => void
+  openDayReview: (date: string, options?: { editNote?: boolean; editPlan?: boolean }) => void
   closeDayReview: () => void
   commandOpen: boolean
   setCommandOpen: (open: boolean) => void
@@ -1096,8 +1101,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const importTrades = useCallback((incoming: Trade[]) => {
     if (!incoming.length) return
     setTrades((previous) => {
-      const { next, added } = mergeImportedTrades(previous, incoming)
-      return added.length ? next : previous
+      const { next, added, updated } = mergeImportedTrades(previous, incoming)
+      return added.length || updated.length ? next : previous
     })
     setJournalRevision((value) => value + 1)
     requestDashboardRangeReset()
@@ -1121,14 +1126,104 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const trimmed = text.trim()
         const existing = accountNotes[date]
         const noteImages = images !== undefined ? images : existing?.images
-        if (trimmed || (noteImages && noteImages.length > 0)) {
+        const noteImageIds = images !== undefined ? undefined : existing?.imageIds
+        const hasNote = Boolean(trimmed || (noteImages && noteImages.length > 0) || noteImageIds?.length)
+        const hasPlan = Boolean(
+          existing?.planText?.trim() ||
+            existing?.planBias ||
+            existing?.planImages?.length ||
+            existing?.planImageIds?.length,
+        )
+
+        if (hasNote || hasPlan) {
           accountNotes[date] = {
+            ...existing,
             text: trimmed,
-            updatedAt: new Date().toISOString(),
+            updatedAt: hasNote ? new Date().toISOString() : '',
+            seeded: hasNote ? existing?.seeded : undefined,
             images: noteImages && noteImages.length > 0 ? noteImages : undefined,
+            imageIds: noteImageIds && noteImageIds.length > 0 ? noteImageIds : undefined,
           }
         } else {
           delete accountNotes[date]
+        }
+        return { ...previous, [scopeId]: accountNotes }
+      })
+    },
+    [allAccounts, baseAccount, viewingPhaseIndex],
+  )
+
+  const savePlan = useCallback(
+    (accountId: string, date: string, planText: string, planImages?: string[], planBias?: PlanBias) => {
+      const targetAccount =
+        baseAccount?.id === accountId
+          ? baseAccount
+          : allAccounts.find((account) => account.id === accountId) ?? null
+      const scopeId = targetAccount
+        ? noteScopeId(
+            targetAccount,
+            baseAccount?.id === accountId ? viewingPhaseIndex : null,
+          )
+        : accountId
+
+      setNotes((previous) => {
+        const accountNotes = { ...(previous[scopeId] ?? {}) }
+        const trimmed = planText.trim()
+        const existing = accountNotes[date]
+        const nextPlanImages = planImages !== undefined ? planImages : existing?.planImages
+        const nextPlanImageIds = planImages !== undefined ? undefined : existing?.planImageIds
+        const nextPlanBias = planBias !== undefined ? planBias : existing?.planBias ?? ''
+        const hasPlan = Boolean(
+          trimmed ||
+            nextPlanBias ||
+            (nextPlanImages && nextPlanImages.length > 0) ||
+            nextPlanImageIds?.length,
+        )
+        const hasNote = Boolean(existing?.text?.trim() || existing?.images?.length || existing?.imageIds?.length)
+
+        if (hasPlan || hasNote) {
+          accountNotes[date] = {
+            ...existing,
+            text: existing?.text ?? '',
+            updatedAt: existing?.updatedAt ?? '',
+            planText: trimmed,
+            planBias: hasPlan ? nextPlanBias : '',
+            planUpdatedAt: hasPlan ? new Date().toISOString() : '',
+            planImages: nextPlanImages && nextPlanImages.length > 0 ? nextPlanImages : undefined,
+            planImageIds: nextPlanImageIds && nextPlanImageIds.length > 0 ? nextPlanImageIds : undefined,
+            planFollowed: hasPlan ? existing?.planFollowed : '',
+            planReviewedAt: hasPlan ? existing?.planReviewedAt : '',
+          }
+        } else {
+          delete accountNotes[date]
+        }
+        return { ...previous, [scopeId]: accountNotes }
+      })
+    },
+    [allAccounts, baseAccount, viewingPhaseIndex],
+  )
+
+  const savePlanReview = useCallback(
+    (accountId: string, date: string, planFollowed: PlanFollowed) => {
+      const targetAccount =
+        baseAccount?.id === accountId
+          ? baseAccount
+          : allAccounts.find((account) => account.id === accountId) ?? null
+      const scopeId = targetAccount
+        ? noteScopeId(
+            targetAccount,
+            baseAccount?.id === accountId ? viewingPhaseIndex : null,
+          )
+        : accountId
+
+      setNotes((previous) => {
+        const accountNotes = { ...(previous[scopeId] ?? {}) }
+        const existing = accountNotes[date]
+        if (!existing) return previous
+        accountNotes[date] = {
+          ...existing,
+          planFollowed,
+          planReviewedAt: planFollowed ? new Date().toISOString() : '',
         }
         return { ...previous, [scopeId]: accountNotes }
       })
@@ -1174,7 +1269,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const closeTradeEditor = useCallback(() => setTradeEditor(null), [])
 
   const openDayReview = useCallback(
-    (date: string, options?: { editNote?: boolean }) => setDayReview({ date, editNote: options?.editNote }),
+    (date: string, options?: { editNote?: boolean; editPlan?: boolean }) =>
+      setDayReview({ date, editNote: options?.editNote, editPlan: options?.editPlan }),
     [],
   )
   const closeDayReview = useCallback(() => setDayReview(null), [])
@@ -1216,6 +1312,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       importTrades,
       deleteTrade,
       saveNote,
+      savePlan,
+      savePlanReview,
       journalRevision,
       challengeOpen,
       editingAccount,
@@ -1282,6 +1380,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       importTrades,
       deleteTrade,
       saveNote,
+      savePlan,
+      savePlanReview,
       journalRevision,
       challengeOpen,
       editingAccount,

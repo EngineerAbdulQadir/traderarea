@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { useApp } from '@/store/AppStore'
 import { accountStageLabel, titleFor } from '@/lib/accounts'
-import { formatNumericDate, todayISO } from '@/lib/dates'
+import { addDays, dateToISO, formatNumericDate, parseISODate, todayISO } from '@/lib/dates'
 import { signedMoney } from '@/lib/format'
 import {
   parseMetaTraderHistory,
@@ -24,7 +24,12 @@ import {
   type ImportedTrade,
 } from '@/lib/mtImport'
 import { readXlsxRows } from '@/lib/xlsx'
-import { buildImportedTradeBaseKey, isDuplicateTrade } from '@/lib/trades'
+import {
+  applyImportedTradeUpdate,
+  buildImportedTradeBaseKey,
+  hasImportedTradeChanged,
+  isDuplicateTrade,
+} from '@/lib/trades'
 import type { Trade } from '@/lib/types'
 import { cn } from '@/lib/cn'
 
@@ -34,6 +39,21 @@ interface ImportTradesModalProps {
   open: boolean
   onClose: () => void
   onImported?: (result: HistoryImportResult) => void
+}
+
+interface PreviewEntry {
+  item: ImportedTrade
+  trade: Trade
+  kind: 'new' | 'update'
+  previousPnl?: number
+}
+
+interface ImportPreview {
+  items: PreviewEntry[]
+  trades: Trade[]
+  newCount: number
+  updateCount: number
+  duplicates: number
 }
 
 function round2(value: number): number {
@@ -78,6 +98,83 @@ function tradeFromImport(
   }
 }
 
+/**
+ * If two distinct rows in the same statement share a ticket (e.g. partial closes
+ * exported as separate rows), give later distinct rows deterministic ticket keys
+ * so they are neither collapsed nor falsely matched on re-import.
+ */
+function disambiguateStatementTickets(trades: ImportedTrade[]): ImportedTrade[] {
+  const seen = new Map<string, ImportedTrade[]>()
+  return trades.map((item) => {
+    if (!item.ticket) return item
+    const group = seen.get(item.ticket) ?? []
+    if (group.length === 0) {
+      seen.set(item.ticket, [item])
+      return item
+    }
+    const exactMatch = group.some(
+      (prior) =>
+        prior.date === item.date &&
+        prior.closeTime === item.closeTime &&
+        Math.abs(prior.pnl - item.pnl) <= 0.009 &&
+        Math.abs(prior.volume - item.volume) <= 0.0001,
+    )
+    if (exactMatch) return item
+    const nextIndex = group.length + 1
+    const updated = { ...item, ticket: `${item.ticket}#${nextIndex}` }
+    seen.set(item.ticket, [...group, updated])
+    return updated
+  })
+}
+
+function buildImportPreview(
+  scopedTrades: ImportedTrade[],
+  accountId: string,
+  existingAccountTrades: Trade[],
+  platform: HistoryImportResult['platform'],
+): ImportPreview {
+  if (!accountId || !scopedTrades.length) {
+    return { items: [], trades: [], newCount: 0, updateCount: 0, duplicates: 0 }
+  }
+
+  const items: PreviewEntry[] = []
+  const trades: Trade[] = []
+  let newCount = 0
+  let updateCount = 0
+  let duplicates = 0
+
+  scopedTrades.forEach((item) => {
+    const id = buildImportedTradeBaseKey(accountId, item)
+    const candidate = tradeFromImport(item, id, accountId, platform)
+
+    const matchedExisting = existingAccountTrades.find((tradeRow) =>
+      isDuplicateTrade(tradeRow, candidate),
+    )
+    if (matchedExisting) {
+      if (hasImportedTradeChanged(matchedExisting, candidate)) {
+        const merged = applyImportedTradeUpdate(matchedExisting, candidate)
+        items.push({ item, trade: merged, kind: 'update', previousPnl: matchedExisting.pnl })
+        trades.push(merged)
+        updateCount += 1
+      } else {
+        duplicates += 1
+      }
+      return
+    }
+
+    if (trades.some((tradeRow) => isDuplicateTrade(tradeRow, candidate))) {
+      duplicates += 1
+      return
+    }
+
+    items.push({ item, trade: candidate, kind: 'new' })
+    trades.push(candidate)
+    newCount += 1
+  })
+
+  return { items, trades, newCount, updateCount, duplicates }
+}
+
 function readStatement(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) {
     return new TextDecoder('utf-16le').decode(bytes)
@@ -120,6 +217,8 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
   const [dragging, setDragging] = useState(false)
 
   const today = useMemo(() => todayISO(), [open])
+  const yesterday = useMemo(() => dateToISO(addDays(parseISODate(today), -1)), [today])
+  const tomorrow = useMemo(() => dateToISO(addDays(parseISODate(today), 1)), [today])
 
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current
@@ -179,7 +278,10 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
           'No closed trades were found. In MetaTrader, open Account History, right-click, choose Save as Report (HTML or XLSX), then try again.',
         )
       } else {
-        setResult(parsed)
+        setResult({
+          ...parsed,
+          trades: disambiguateStatementTickets(parsed.trades),
+        })
       }
     } catch (caught) {
       setError(
@@ -216,21 +318,6 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
     inputRef.current?.click()
   }
 
-  const todayCount = useMemo(
-    () => (result ? result.trades.filter((trade) => trade.date === today).length : 0),
-    [result, today],
-  )
-
-  const scopedTrades = useMemo(
-    () => (result ? result.trades.filter((item) => (scope === 'today' ? item.date === today : true)) : []),
-    [result, scope, today],
-  )
-
-  const scopedPnl = useMemo(
-    () => round2(scopedTrades.reduce((total, trade) => total + trade.pnl, 0)),
-    [scopedTrades],
-  )
-
   const targetAccount = useMemo(
     () => allAccounts.find((item) => item.id === accountId),
     [allAccounts, accountId],
@@ -241,31 +328,75 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
     return getAllTradesForAccount(targetAccount)
   }, [targetAccount, isDemo, getAllTradesForAccount])
 
-  const importPreview = useMemo(() => {
-    if (!result || !accountId) {
-      return { trades: [] as Trade[], newItems: [] as ImportedTrade[], duplicates: 0 }
+  const todaySession = useMemo(() => {
+    if (!result) {
+      return {
+        trades: [] as ImportedTrade[],
+        displayDate: today,
+        usingBrokerDayFallback: false,
+      }
     }
-    const prepared: Trade[] = []
-    const newItems: ImportedTrade[] = []
-    let duplicates = 0
 
-    scopedTrades.forEach((item) => {
-      const id = buildImportedTradeBaseKey(accountId, item)
-      const trade = tradeFromImport(item, id, accountId, result.platform)
-      if (existingAccountTrades.some((tradeRow) => isDuplicateTrade(tradeRow, trade))) {
-        duplicates += 1
-        return
+    const exactToday = result.trades.filter(
+      (trade) => trade.date === today || (trade.date > today && trade.date <= tomorrow),
+    )
+    if (exactToday.length > 0) {
+      return {
+        trades: exactToday,
+        displayDate: exactToday[exactToday.length - 1].date,
+        usingBrokerDayFallback: false,
       }
-      if (prepared.some((tradeRow) => isDuplicateTrade(tradeRow, trade))) {
-        duplicates += 1
-        return
-      }
-      prepared.push(trade)
-      newItems.push(item)
-    })
+    }
 
-    return { trades: prepared, newItems, duplicates }
-  }, [result, accountId, existingAccountTrades, scopedTrades])
+    // After local midnight, broker server time may still be on yesterday's date.
+    if (result.to === yesterday) {
+      const yesterdayTrades = result.trades.filter((trade) => trade.date === yesterday)
+      const yesterdayPreview = buildImportPreview(
+        yesterdayTrades,
+        accountId,
+        existingAccountTrades,
+        result.platform,
+      )
+      if (yesterdayPreview.trades.length > 0) {
+        return {
+          trades: yesterdayTrades,
+          displayDate: yesterday,
+          usingBrokerDayFallback: true,
+        }
+      }
+    }
+
+    return {
+      trades: [] as ImportedTrade[],
+      displayDate: today,
+      usingBrokerDayFallback: false,
+    }
+  }, [result, today, tomorrow, yesterday, accountId, existingAccountTrades])
+
+  const todayCount = todaySession.trades.length
+
+  const scopedTrades = useMemo(
+    () => (result ? (scope === 'today' ? todaySession.trades : result.trades) : []),
+    [result, scope, todaySession.trades],
+  )
+
+  const scopedPnl = useMemo(
+    () => round2(scopedTrades.reduce((total, trade) => total + trade.pnl, 0)),
+    [scopedTrades],
+  )
+
+  const importPreview = useMemo(
+    () =>
+      result
+        ? buildImportPreview(scopedTrades, accountId, existingAccountTrades, result.platform)
+        : { items: [], trades: [], newCount: 0, updateCount: 0, duplicates: 0 },
+    [result, scopedTrades, accountId, existingAccountTrades],
+  )
+
+  const wholeHistoryReadyCount = useMemo(() => {
+    if (!result) return 0
+    return buildImportPreview(result.trades, accountId, existingAccountTrades, result.platform).trades.length
+  }, [result, accountId, existingAccountTrades])
 
   const handleImport = () => {
     if (!result || !accountId) return
@@ -295,17 +426,32 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
     setActiveAccount(accountId)
     const statement = result.meta.accountNumber ? ` (statement ${result.meta.accountNumber})` : ''
     const duplicateNote = importPreview.duplicates
-      ? ` ${importPreview.duplicates} duplicate${importPreview.duplicates === 1 ? '' : 's'} skipped.`
+      ? ` ${importPreview.duplicates} unchanged duplicate${importPreview.duplicates === 1 ? '' : 's'} skipped.`
       : ''
-    showToast(
-      scope === 'today' ? "Today's trades imported" : 'Trade history imported',
-      `${trades.length} trade${trades.length === 1 ? '' : 's'} ${scope === 'today' ? 'for today ' : ''}loaded into ${account ? titleFor(account) : 'your journal'}${statement}.${duplicateNote}`,
-    )
+    const accountName = account ? titleFor(account) : 'your journal'
+    const { newCount, updateCount } = importPreview
+
+    let toastTitle = scope === 'today' ? "Today's trades imported" : 'Trade history imported'
+    let summary = `${trades.length} trade${trades.length === 1 ? '' : 's'} ${scope === 'today' ? 'for today ' : ''}loaded into ${accountName}`
+    if (newCount === 0 && updateCount > 0) {
+      toastTitle = 'Trade history updated'
+      summary = `${updateCount} existing trade${updateCount === 1 ? '' : 's'} updated in ${accountName}`
+    } else if (newCount > 0 && updateCount > 0) {
+      summary = `${newCount} new and ${updateCount} updated trade${updateCount === 1 ? '' : 's'} loaded into ${accountName}`
+    }
+
+    showToast(toastTitle, `${summary}${statement}.${duplicateNote}`)
     onImported?.(scopedResult)
     onClose()
   }
 
-  const previewSource = importPreview.newItems.length ? importPreview.newItems : scopedTrades
+  const previewSource: PreviewEntry[] = importPreview.items.length
+    ? importPreview.items
+    : scopedTrades.map((item) => ({
+        item,
+        trade: tradeFromImport(item, buildImportedTradeBaseKey(accountId, item), accountId, result?.platform ?? 'Unknown'),
+        kind: 'new',
+      }))
   const previewTrades = previewSource.slice(0, 6)
   const remaining = previewSource.length - previewTrades.length
   const wins = scopedTrades.filter((trade) => trade.pnl > 0).length
@@ -330,7 +476,11 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
     ? 'No statement selected'
     : scope === 'today' && scopedTrades.length === 0
       ? `No trades closed today (${formatNumericDate(today)})`
-      : `${importPreview.trades.length} new trade${importPreview.trades.length === 1 ? '' : 's'} ready${importPreview.duplicates ? ` · ${importPreview.duplicates} duplicate${importPreview.duplicates === 1 ? '' : 's'} skipped` : ''}`
+      : importPreview.newCount > 0 && importPreview.updateCount > 0
+        ? `${importPreview.newCount} new · ${importPreview.updateCount} updated${importPreview.duplicates ? ` · ${importPreview.duplicates} skipped` : ''}`
+        : importPreview.newCount === 0 && importPreview.updateCount > 0
+          ? `${importPreview.updateCount} updated trade${importPreview.updateCount === 1 ? '' : 's'} ready${importPreview.duplicates ? ` · ${importPreview.duplicates} unchanged skipped` : ''}`
+          : `${importPreview.newCount} new trade${importPreview.newCount === 1 ? '' : 's'} ready${importPreview.duplicates ? ` · ${importPreview.duplicates} duplicate${importPreview.duplicates === 1 ? '' : 's'} skipped` : ''}`
 
   return (
     <Modal
@@ -533,22 +683,30 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
               <div className="import-stat">
                 <span>Net P&amp;L</span>
                 <b className={scopedPnl >= 0 ? 'is-pos' : 'is-neg'}>{signedMoney(scopedPnl)}</b>
-                <small>{scope === 'today' ? 'For today only' : 'Across the statement'}</small>
+                <small>
+                  {scope === 'today'
+                    ? todaySession.usingBrokerDayFallback
+                      ? 'Latest broker session'
+                      : 'For today only'
+                    : 'Across the statement'}
+                </small>
               </div>
               <div className="import-stat">
                 <span>Period</span>
                 <b className="import-period">
                   {scope === 'today'
-                    ? formatNumericDate(today)
+                    ? formatNumericDate(todaySession.displayDate)
                     : result.from && result.to
                       ? `${formatNumericDate(result.from)} – ${formatNumericDate(result.to)}`
                       : '—'}
                 </b>
                 <small>
                   {scope === 'today'
-                    ? ignoredOlderCount > 0
-                      ? `${ignoredOlderCount} earlier trade${ignoredOlderCount === 1 ? '' : 's'} ignored`
-                      : 'Current day only'
+                    ? todaySession.usingBrokerDayFallback
+                      ? 'Broker server date (midnight offset)'
+                      : ignoredOlderCount > 0
+                        ? `${ignoredOlderCount} earlier trade${ignoredOlderCount === 1 ? '' : 's'} ignored`
+                        : 'Current day only'
                     : result.skipped
                       ? `${result.skipped} skipped`
                       : 'All rows read'}
@@ -565,6 +723,9 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
                     {result.from && result.to
                       ? `${formatNumericDate(result.from)} – ${formatNumericDate(result.to)}`
                       : 'earlier dates'}
+                    {wholeHistoryReadyCount > 0
+                      ? ` (${wholeHistoryReadyCount} ready to import or update)`
+                      : ''}
                     .
                   </span>
                 </div>
@@ -599,26 +760,52 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
                   <span>Size</span>
                   <span>P&amp;L</span>
                 </div>
-                {previewTrades.map((trade, idx) => (
-                  <div
-                    className="import-preview-row"
-                    key={`${trade.ticket}-${trade.date}-${trade.closeTime}-${trade.symbol}-${trade.pnl}-${idx}`}
-                  >
-                    <span className="import-preview-date">{formatNumericDate(trade.date)}</span>
-                    <span className="import-preview-symbol">{trade.symbol}</span>
-                    <Badge tone={trade.side === 'LONG' ? 'pos' : 'neg'}>
-                      {trade.side === 'LONG' ? 'Long' : 'Short'}
-                    </Badge>
-                    <span className="import-preview-volume">{trade.volume || '—'}</span>
-                    <b className={trade.pnl >= 0 ? 'is-pos' : 'is-neg'}>{signedMoney(trade.pnl)}</b>
-                  </div>
-                ))}
+                {previewTrades.map((entry, idx) => {
+                  const { item, kind, previousPnl } = entry
+                  return (
+                    <div
+                      className="import-preview-row"
+                      key={`${item.ticket}-${item.date}-${item.closeTime}-${item.symbol}-${item.pnl}-${idx}`}
+                    >
+                      <span className="import-preview-date">{formatNumericDate(item.date)}</span>
+                      <span className="import-preview-symbol">
+                        <span>{item.symbol}</span>
+                        {kind === 'update' && (
+                          <span
+                            className="import-preview-updated"
+                            title={
+                              previousPnl !== undefined
+                                ? `Previously ${signedMoney(previousPnl)}`
+                                : 'Trade details updated'
+                            }
+                          >
+                            Updated
+                          </span>
+                        )}
+                      </span>
+                      <Badge tone={item.side === 'LONG' ? 'pos' : 'neg'}>
+                        {item.side === 'LONG' ? 'Long' : 'Short'}
+                      </Badge>
+                      <span className="import-preview-volume">{item.volume || '—'}</span>
+                      <b
+                        className={item.pnl >= 0 ? 'is-pos' : 'is-neg'}
+                        title={
+                          kind === 'update' && previousPnl !== undefined
+                            ? `Was ${signedMoney(previousPnl)}`
+                            : undefined
+                        }
+                      >
+                        {signedMoney(item.pnl)}
+                      </b>
+                    </div>
+                  )
+                })}
                 {(remaining > 0 || importPreview.duplicates > 0) && (
                   <p className="import-preview-more">
-                    {remaining > 0 ? `+ ${remaining} more new trade${remaining === 1 ? '' : 's'}` : ''}
+                    {remaining > 0 ? `+ ${remaining} more trade${remaining === 1 ? '' : 's'} ready` : ''}
                     {remaining > 0 && importPreview.duplicates > 0 ? ' · ' : ''}
                     {importPreview.duplicates > 0
-                      ? `${importPreview.duplicates} duplicate${importPreview.duplicates === 1 ? '' : 's'} skipped`
+                      ? `${importPreview.duplicates} unchanged duplicate${importPreview.duplicates === 1 ? '' : 's'} skipped`
                       : ''}
                   </p>
                 )}
@@ -660,7 +847,9 @@ export function ImportTradesModal({ open, onClose, onImported }: ImportTradesMod
           iconRight={<ArrowRight size={14} />}
         >
           {result
-            ? `Import ${importPreview.trades.length} trade${importPreview.trades.length === 1 ? '' : 's'}`
+            ? importPreview.newCount === 0 && importPreview.updateCount > 0
+              ? `Update ${importPreview.updateCount} trade${importPreview.updateCount === 1 ? '' : 's'}`
+              : `Import ${importPreview.trades.length} trade${importPreview.trades.length === 1 ? '' : 's'}`
             : 'Import trades'}
         </Button>
       </footer>

@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Check,
+  CheckCircle2,
+  Crosshair,
   ImagePlus,
   Maximize2,
   PenLine,
@@ -9,6 +12,7 @@ import {
   TrendingDown,
   TrendingUp,
   X,
+  XCircle,
 } from 'lucide-react'
 import { Modal, ModalClose } from '@/components/ui/Modal'
 import { Button } from '@/components/ui/Button'
@@ -16,9 +20,9 @@ import { Badge } from '@/components/ui/Badge'
 import { useApp } from '@/store/AppStore'
 import { IntradayCurve } from '@/components/charts/IntradayCurve'
 import { buildIntradaySeries, computeStats, getStartingBalance } from '@/lib/stats'
-import { formatLongDate, formatNumericDate, dayName } from '@/lib/dates'
+import { formatLongDate, formatNumericDate, dayName, todayISO } from '@/lib/dates'
 import { formatPrice, plainPercent, signedMoney } from '@/lib/format'
-import { noteSavedLabel } from '@/lib/notes'
+import { hasNoteContent, hasPlanContent, noteSavedLabel } from '@/lib/notes'
 import { getCachedNoteImages, loadNoteImages } from '@/lib/cloud'
 import { useAuth } from '@/store/AuthProvider'
 import { cn } from '@/lib/cn'
@@ -31,6 +35,8 @@ export function DayReviewModal() {
     activeTrades,
     activeNotes,
     saveNote,
+    savePlan,
+    savePlanReview,
     openTradeEditor,
     showToast,
   } = useApp()
@@ -38,78 +44,125 @@ export function DayReviewModal() {
 
   const date = dayReview?.date ?? ''
   const note = date ? activeNotes[date] : undefined
+
+  // Pre-trade plan state
+  const [editingPlan, setEditingPlan] = useState(false)
+  const [planDraft, setPlanDraft] = useState('')
+  const [planImages, setPlanImages] = useState<string[]>([])
+  const [planImagesLoading, setPlanImagesLoading] = useState(false)
+  const [confirmPlanDelete, setConfirmPlanDelete] = useState(false)
+
+  // Post-trade / session note state
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [images, setImages] = useState<string[]>([])
   const [imagesLoading, setImagesLoading] = useState(false)
-  const [zoomImage, setZoomImage] = useState<string | null>(null)
-  const [hoverTradeId, setHoverTradeId] = useState<string | null>(null)
   const [confirmNoteDelete, setConfirmNoteDelete] = useState(false)
 
+  const [pasteTarget, setPasteTarget] = useState<'plan' | 'note'>('plan')
+  const [zoomImage, setZoomImage] = useState<string | null>(null)
+  const [hoverTradeId, setHoverTradeId] = useState<string | null>(null)
+
+  const planTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const planFileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Sync state when dayReview or note changes. In cloud mode screenshots are
-  // stored as separate Firestore documents and only fetched for this note.
+  // Reset modal editing state only when dayReview opens or switches day/mode
   useEffect(() => {
     if (!dayReview) return
-    setEditing(!!dayReview.editNote)
     const n = activeNotes[dayReview.date]
+    const hasTradesOnDay = activeTrades.some((trade) => trade.date === dayReview.date)
+
+    setEditingPlan(!!dayReview.editPlan)
+    setPlanDraft(n?.planText ?? '')
+    setConfirmPlanDelete(false)
+
+    setEditing(!!dayReview.editNote)
     setDraft(n?.text ?? '')
     setConfirmNoteDelete(false)
+
     setHoverTradeId(null)
     setZoomImage(null)
+
+    if (dayReview.editPlan) setPasteTarget('plan')
+    else if (dayReview.editNote) setPasteTarget('note')
+    else if (!hasPlanContent(n) && !hasTradesOnDay) setPasteTarget('plan')
+    else setPasteTarget('note')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dayReview])
+
+  // Sync note text (when not actively editing) and fetch cloud screenshots on demand
+  useEffect(() => {
+    if (!dayReview) return
+    const n = activeNotes[dayReview.date]
+
+    if (!editingPlan) {
+      setPlanDraft(n?.planText ?? '')
+    }
+    if (!editing) {
+      setDraft(n?.text ?? '')
+    }
 
     if (!n) {
       setImages([])
       setImagesLoading(false)
-      return
-    }
-
-    if (n.images?.length) {
-      setImages(n.images)
-      setImagesLoading(false)
-      return
-    }
-
-    const ids = n.imageIds ?? []
-    if (!ids.length) {
-      setImages([])
-      setImagesLoading(false)
-      return
-    }
-
-    const cached = getCachedNoteImages(ids)
-    if (cached) {
-      setImages(cached)
-      setImagesLoading(false)
-      return
-    }
-
-    if (!user) {
-      setImages([])
-      setImagesLoading(false)
+      setPlanImages([])
+      setPlanImagesLoading(false)
       return
     }
 
     let cancelled = false
-    setImages([])
-    setImagesLoading(true)
-    loadNoteImages(user.uid, ids)
-      .then((urls) => {
-        if (!cancelled) setImages(urls)
-      })
-      .catch(() => {
-        if (!cancelled) setImages([])
-      })
-      .finally(() => {
-        if (!cancelled) setImagesLoading(false)
-      })
+
+    const resolveGallery = (
+      inlineImages: string[] | undefined,
+      ids: string[] | undefined,
+      setGallery: (urls: string[]) => void,
+      setLoading: (loading: boolean) => void,
+    ) => {
+      if (inlineImages?.length) {
+        setGallery(inlineImages)
+        setLoading(false)
+        return
+      }
+      const list = ids ?? []
+      if (!list.length) {
+        setGallery([])
+        setLoading(false)
+        return
+      }
+      const cached = getCachedNoteImages(list)
+      if (cached) {
+        setGallery(cached)
+        setLoading(false)
+        return
+      }
+      if (!user) {
+        setGallery([])
+        setLoading(false)
+        return
+      }
+      setGallery([])
+      setLoading(true)
+      loadNoteImages(user.uid, list)
+        .then((urls) => {
+          if (!cancelled) setGallery(urls)
+        })
+        .catch(() => {
+          if (!cancelled) setGallery([])
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false)
+        })
+    }
+
+    resolveGallery(n.images, n.imageIds, setImages, setImagesLoading)
+    resolveGallery(n.planImages, n.planImageIds, setPlanImages, setPlanImagesLoading)
 
     return () => {
       cancelled = true
     }
-  }, [dayReview, activeNotes, user])
+  }, [dayReview, activeNotes, user, editing, editingPlan])
 
   // Esc key for Lightbox zoom preview
   useEffect(() => {
@@ -123,7 +176,19 @@ export function DayReviewModal() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [dayReview, zoomImage])
 
-  // Auto focus textarea when entering editing mode
+  // Auto focus plan textarea when entering plan editing mode
+  useEffect(() => {
+    if (!editingPlan) return
+    const timer = window.setTimeout(() => {
+      const input = planTextareaRef.current
+      if (!input) return
+      input.focus({ preventScroll: true })
+      input.setSelectionRange(input.value.length, input.value.length)
+    }, 90)
+    return () => window.clearTimeout(timer)
+  }, [editingPlan])
+
+  // Auto focus note textarea when entering note editing mode
   useEffect(() => {
     if (!editing) return
     const timer = window.setTimeout(() => {
@@ -137,74 +202,105 @@ export function DayReviewModal() {
 
   // Process & compress screenshot attachments (max 1100px, 72% quality).
   // Screenshots are stored as individual Firestore docs, so keep each one small.
-  const processImageFile = (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      showToast('Invalid file', 'Please select an image file (PNG, JPG, WebP).', 'info')
-      return
-    }
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      const src = e.target?.result as string
-      if (!src) return
-
-      const img = new Image()
-      img.onload = () => {
-        const MAX_DIM = 1100
-        let { width, height } = img
-        if (width > MAX_DIM || height > MAX_DIM) {
-          if (width > height) {
-            height = Math.round((height * MAX_DIM) / width)
-            width = MAX_DIM
-          } else {
-            width = Math.round((width * MAX_DIM) / height)
-            height = MAX_DIM
-          }
-        }
-        const canvas = document.createElement('canvas')
-        canvas.width = width
-        canvas.height = height
-        const ctx = canvas.getContext('2d')
-        if (!ctx) return
-        ctx.drawImage(img, 0, 0, width, height)
-        let compressed = canvas.toDataURL('image/jpeg', 0.72)
-        if (compressed.length > 900_000) {
-          compressed = canvas.toDataURL('image/jpeg', 0.55)
-        }
-        if (compressed.length > 940_000) {
-          showToast(
-            'Screenshot too large',
-            'Try cropping the chart before attaching it. Each image must stay under 1 MB.',
-            'error',
-          )
-          return
-        }
-        setImages((prev) => {
-          const updated = [...prev, compressed]
-          if (!editing && activeAccount && dayReview) {
-            saveNote(activeAccount.id, dayReview.date, draft, updated)
-          }
-          return updated
-        })
-        showToast('Chart attached', 'Screenshot added to this session note.', 'success')
+  const processImageFile = useCallback(
+    (file: File, target: 'plan' | 'note') => {
+      if (!file.type.startsWith('image/')) {
+        showToast('Invalid file', 'Please select an image file (PNG, JPG, WebP).', 'info')
+        return
       }
-      img.src = src
-    }
-    reader.readAsDataURL(file)
-  }
+      const reader = new FileReader()
+      reader.onload = (e) => {
+        const src = e.target?.result as string
+        if (!src) return
 
-  // Clipboard paste listener: ⌘V / Ctrl+V to attach screenshots instantly
+        const img = new Image()
+        img.onload = () => {
+          const MAX_DIM = 1100
+          let { width, height } = img
+          if (width > MAX_DIM || height > MAX_DIM) {
+            if (width > height) {
+              height = Math.round((height * MAX_DIM) / width)
+              width = MAX_DIM
+            } else {
+              width = Math.round((width * MAX_DIM) / height)
+              height = MAX_DIM
+            }
+          }
+          const canvas = document.createElement('canvas')
+          canvas.width = width
+          canvas.height = height
+          const ctx = canvas.getContext('2d')
+          if (!ctx) return
+          ctx.drawImage(img, 0, 0, width, height)
+          let compressed = canvas.toDataURL('image/jpeg', 0.72)
+          if (compressed.length > 900_000) {
+            compressed = canvas.toDataURL('image/jpeg', 0.55)
+          }
+          if (compressed.length > 940_000) {
+            showToast(
+              'Screenshot too large',
+              'Try cropping the chart before attaching it. Each image must stay under 1 MB.',
+              'error',
+            )
+            return
+          }
+
+          if (target === 'plan') {
+            setPlanImages((prev) => {
+              const updated = [...prev, compressed]
+              if (!editingPlan && activeAccount && dayReview) {
+                savePlan(activeAccount.id, dayReview.date, planDraft, updated, '')
+              }
+              return updated
+            })
+            showToast('Plan chart attached', 'Screenshot added to your pre-trade plan.', 'success')
+          } else {
+            setImages((prev) => {
+              const updated = [...prev, compressed]
+              if (!editing && activeAccount && dayReview) {
+                saveNote(activeAccount.id, dayReview.date, draft, updated)
+              }
+              return updated
+            })
+            showToast('Chart attached', 'Screenshot added to this session note.', 'success')
+          }
+        }
+        img.src = src
+      }
+      reader.readAsDataURL(file)
+    },
+    [
+      activeAccount,
+      dayReview,
+      draft,
+      editing,
+      editingPlan,
+      planDraft,
+      saveNote,
+      savePlan,
+      showToast,
+    ],
+  )
+
+  // Clipboard paste listener: ⌘V / Ctrl+V attaches to active Plan or Note section
   useEffect(() => {
     if (!dayReview) return
     const onPaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items
       if (!items) return
+      const resolvedTarget: 'plan' | 'note' =
+        editingPlan && !editing
+          ? 'plan'
+          : editing && !editingPlan
+            ? 'note'
+            : pasteTarget
       for (let i = 0; i < items.length; i++) {
         const item = items[i]
         if (item.type.startsWith('image/')) {
           const file = item.getAsFile()
           if (file) {
             e.preventDefault()
-            processImageFile(file)
+            processImageFile(file, resolvedTarget)
             break
           }
         }
@@ -212,7 +308,7 @@ export function DayReviewModal() {
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [dayReview, editing, activeAccount, draft, saveNote, showToast])
+  }, [dayReview, editing, editingPlan, pasteTarget, processImageFile])
 
   const dayTrades = activeTrades
     .filter((trade) => trade.date === date)
@@ -229,10 +325,64 @@ export function DayReviewModal() {
     ? losingTrades.reduce((worst, trade) => (trade.pnl < worst.pnl ? trade : worst))
     : null
 
+  // Pre-trade plan actions
+  const startEditPlan = () => {
+    setPlanDraft(note?.planText ?? '')
+    setEditingPlan(true)
+    setConfirmPlanDelete(false)
+    setPasteTarget('plan')
+  }
+
+  const cancelEditPlan = () => {
+    setEditingPlan(false)
+    setPlanDraft(note?.planText ?? '')
+    setConfirmPlanDelete(false)
+  }
+
+  const saveCurrentPlan = () => {
+    if (!dayReview || !activeAccount) return
+    if (planImagesLoading) {
+      showToast('Still loading plan charts', 'Give the screenshots a moment, then save again.', 'info')
+      return
+    }
+    const text = planDraft.trim()
+    savePlan(activeAccount.id, dayReview.date, text, planImages, '')
+    setEditingPlan(false)
+    setConfirmPlanDelete(false)
+    const hasAny = Boolean(text || planImages.length)
+    showToast(
+      hasAny ? 'Pre-trade plan saved' : 'Pre-trade plan cleared',
+      hasAny
+        ? `Pre-trade plan updated for ${formatLongDate(dayReview.date)}.`
+        : 'The pre-trade plan was removed from this day.',
+      hasAny ? 'success' : 'info',
+    )
+  }
+
+  const deleteCurrentPlan = () => {
+    if (!dayReview || !activeAccount) return
+    savePlan(activeAccount.id, dayReview.date, '', [], '')
+    setPlanDraft('')
+    setPlanImages([])
+    setEditingPlan(false)
+    setConfirmPlanDelete(false)
+    showToast('Pre-trade plan deleted', `The pre-trade plan for ${formatLongDate(dayReview.date)} was removed.`, 'info')
+  }
+
+  const removePlanImage = (indexToRemove: number) => {
+    const updated = planImages.filter((_, idx) => idx !== indexToRemove)
+    setPlanImages(updated)
+    if (!editingPlan && activeAccount && dayReview) {
+      savePlan(activeAccount.id, dayReview.date, planDraft, updated, '')
+    }
+  }
+
+  // Post-trade note actions
   const startEdit = () => {
     setDraft(note?.text ?? '')
     setEditing(true)
     setConfirmNoteDelete(false)
+    setPasteTarget('note')
   }
 
   const cancelEdit = () => {
@@ -296,10 +446,11 @@ export function DayReviewModal() {
     { label: 'Worst trade', value: worstTrade ? signedMoney(worstTrade.pnl) : '0', tone: worstTrade ? 'is-neg' : '' },
   ]
 
-  const hasNoteContent =
-    (note?.text && note.text.trim().length > 0) ||
-    (note?.images && note.images.length > 0) ||
-    !!note?.imageIds?.length
+  const hasPlan = hasPlanContent(note)
+  const hasNote = hasNoteContent(note)
+  const today = todayISO()
+  const isToday = date === today
+  const isPastDay = Boolean(date && date < today)
 
   return (
     <>
@@ -309,7 +460,7 @@ export function DayReviewModal() {
         size="xl"
         labelledBy="day-review-title"
         className="day-modal"
-        initialFocus={dayReview?.editNote ? '#day-note-input' : undefined}
+        initialFocus={dayReview?.editPlan ? '#day-plan-input' : dayReview?.editNote ? '#day-note-input' : undefined}
       >
         <header className="modal-head day-modal-head">
           <div className="modal-head-copy">
@@ -318,9 +469,9 @@ export function DayReviewModal() {
             </h2>
             <p className="modal-sub">
               {date ? dayName(date) : 'Day review'} ·{' '}
-              {date === new Date().toISOString().slice(0, 10)
-                ? 'Today’s note, execution and trade detail.'
-                : 'Your note, session results and trade detail.'}
+              {isToday
+                ? 'Pre-trade plan, execution and trade detail.'
+                : 'Your pre-trade plan, session results and trade detail.'}
             </p>
           </div>
           <div className="day-head-actions">
@@ -335,7 +486,13 @@ export function DayReviewModal() {
                   <b className="is-neg">{stats.losses}L</b>
                 </span>
               )}
-              {hasNoteContent && (
+              {hasPlan && (
+                <span className="day-head-chip is-plan">
+                  <Crosshair size={10} />
+                  Plan
+                </span>
+              )}
+              {hasNote && (
                 <span className="day-head-chip is-note">
                   <PenLine size={10} />
                   Note
@@ -350,7 +507,22 @@ export function DayReviewModal() {
         </header>
 
         <div className="day-modal-scroll">
-          {/* Hidden file input for screenshot attachments */}
+          {/* Hidden file inputs for Plan & Note screenshot attachments */}
+          <input
+            ref={planFileInputRef}
+            type="file"
+            accept="image/*"
+            className="sr-only"
+            aria-label="Upload pre-trade plan chart screenshot"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) {
+                setPasteTarget('plan')
+                processImageFile(file, 'plan')
+              }
+              e.target.value = ''
+            }}
+          />
           <input
             ref={fileInputRef}
             type="file"
@@ -359,26 +531,315 @@ export function DayReviewModal() {
             aria-label="Upload chart screenshot"
             onChange={(e) => {
               const file = e.target.files?.[0]
-              if (file) processImageFile(file)
+              if (file) {
+                setPasteTarget('note')
+                processImageFile(file, 'note')
+              }
               e.target.value = ''
             }}
           />
 
-          {/* Clean Modern Daily Note Section */}
-          {editing ? (
-            <section className="day-note is-editing">
+          {/* 1. Pre-trade Plan Section (Before Trading) */}
+          {editingPlan ? (
+            <section
+              className={cn('day-note day-plan is-editing', pasteTarget === 'plan' && 'is-paste-target')}
+              onClick={() => setPasteTarget('plan')}
+            >
               <div className="day-note-head">
-                <span><PenLine size={12} /> Note</span>
-                {note && <time>{noteSavedLabel(note.updatedAt)}</time>}
+                <span>
+                  <Crosshair size={12} /> Pre-trade plan
+                </span>
+                {note?.planUpdatedAt && <time>{noteSavedLabel(note.planUpdatedAt)}</time>}
+              </div>
+
+              <textarea
+                ref={planTextareaRef}
+                className="textarea day-note-input"
+                id="day-plan-input"
+                aria-label="Pre-trade plan"
+                maxLength={2400}
+                placeholder="Write your plan before trading: key levels, setup rules, invalidation and risk. Paste chart screenshots (⌘V)..."
+                value={planDraft}
+                onFocus={() => setPasteTarget('plan')}
+                onChange={(event) => setPlanDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                    event.preventDefault()
+                    saveCurrentPlan()
+                  }
+                }}
+              />
+
+              {planImages.length > 0 && (
+                <div className="day-note-images">
+                  {planImages.map((img, idx) => (
+                    <div key={idx} className="day-note-img-thumb" onClick={() => setZoomImage(img)}>
+                      <img src={img} alt={`Pre-trade plan chart ${idx + 1}`} />
+                      <div className="day-note-img-overlay">
+                        <span className="day-note-img-zoom" title="View full size">
+                          <Maximize2 size={12} />
+                        </span>
+                        <button
+                          type="button"
+                          className="day-note-img-remove"
+                          title="Remove plan chart"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            removePlanImage(idx)
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="day-note-foot">
+                <span className="day-note-hint">
+                  Press <b>⌘V / Ctrl+V</b> to paste charts · <b>⌘/Ctrl + Enter</b> to save
+                </span>
+                <div className="day-note-btn-group">
+                  <button
+                    type="button"
+                    className="day-attach-btn whitespace-nowrap"
+                    onClick={() => planFileInputRef.current?.click()}
+                  >
+                    <ImagePlus size={12} />
+                    <span>Attach chart</span>
+                  </button>
+                  {hasPlan && (
+                    <Button variant="ghost" size="sm" type="button" onClick={() => setConfirmPlanDelete(true)}>
+                      Delete
+                    </Button>
+                  )}
+                  <Button variant="ghost" size="sm" type="button" onClick={cancelEditPlan}>
+                    Cancel
+                  </Button>
+                  <Button variant="primary" size="sm" type="button" onClick={saveCurrentPlan}>
+                    Save plan
+                  </Button>
+                </div>
+              </div>
+
+              {confirmPlanDelete && (
+                <div className="form-confirm compact">
+                  <div className="form-confirm-icon"><Trash2 size={14} /></div>
+                  <div>
+                    <b>Delete pre-trade plan?</b>
+                    <span>The trading plan and attached screenshots for this day will be removed.</span>
+                  </div>
+                  <div className="form-confirm-actions">
+                    <Button variant="ghost" size="sm" type="button" onClick={() => setConfirmPlanDelete(false)}>
+                      Keep
+                    </Button>
+                    <Button variant="danger" size="sm" type="button" onClick={deleteCurrentPlan}>
+                      Delete plan
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </section>
+          ) : hasPlan ? (
+            <section
+              className={cn('day-note day-plan', pasteTarget === 'plan' && 'is-paste-target')}
+              onClick={() => setPasteTarget('plan')}
+            >
+              <div className="day-note-head">
+                <span>
+                  <Crosshair size={12} /> Pre-trade plan
+                </span>
+                <div className="day-note-actions">
+                  {note?.planUpdatedAt && <time>{noteSavedLabel(note.planUpdatedAt)}</time>}
+                  <button
+                    type="button"
+                    className="day-attach-btn-compact"
+                    onClick={() => planFileInputRef.current?.click()}
+                    title="Attach chart screenshot (or press ⌘V)"
+                  >
+                    <ImagePlus size={12} />
+                    <span>Attach</span>
+                  </button>
+                  <button type="button" onClick={startEditPlan}>Edit</button>
+                  <button className="is-danger" type="button" onClick={() => setConfirmPlanDelete(true)}>Delete</button>
+                </div>
+              </div>
+
+              {note?.planText && <p className="day-note-text">{note.planText}</p>}
+
+              {planImagesLoading ? (
+                <div className="day-note-images-loading">Loading plan chart screenshots…</div>
+              ) : (
+                planImages.length > 0 && (
+                  <div className="day-note-images">
+                    {planImages.map((img, idx) => (
+                      <div key={idx} className="day-note-img-thumb" onClick={() => setZoomImage(img)}>
+                        <img src={img} alt={`Pre-trade plan chart ${idx + 1}`} />
+                        <div className="day-note-img-overlay">
+                          <span className="day-note-img-zoom" title="View full size">
+                            <Maximize2 size={12} />
+                          </span>
+                          <button
+                            type="button"
+                            className="day-note-img-remove"
+                            title="Remove plan chart"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              removePlanImage(idx)
+                            }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              )}
+
+              {isPastDay && activeAccount && (
+                <div className="day-plan-review-row">
+                  <span className="day-plan-review-label">
+                    {note?.planFollowed === 'yes' ? (
+                      <>
+                        <CheckCircle2 size={13} className="is-pos" />
+                        <span>Followed this plan</span>
+                      </>
+                    ) : note?.planFollowed === 'no' ? (
+                      <>
+                        <XCircle size={13} className="is-neg" />
+                        <span>Did not follow this plan</span>
+                      </>
+                    ) : (
+                      <span>Have you followed this plan?</span>
+                    )}
+                  </span>
+                  <div className="day-plan-review-actions">
+                    <button
+                      type="button"
+                      className={cn('day-plan-review-btn is-yes', note?.planFollowed === 'yes' && 'is-active')}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        savePlanReview(
+                          activeAccount.id,
+                          date,
+                          note?.planFollowed === 'yes' ? '' : 'yes',
+                        )
+                      }}
+                    >
+                      <Check size={11} />
+                      <span>Yes</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={cn('day-plan-review-btn is-no', note?.planFollowed === 'no' && 'is-active')}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        savePlanReview(
+                          activeAccount.id,
+                          date,
+                          note?.planFollowed === 'no' ? '' : 'no',
+                        )
+                      }}
+                    >
+                      <X size={11} />
+                      <span>No</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {confirmPlanDelete && (
+                <div className="form-confirm compact">
+                  <div className="form-confirm-icon"><Trash2 size={14} /></div>
+                  <div>
+                    <b>Delete pre-trade plan?</b>
+                    <span>The trading plan and attached screenshots for this day will be removed.</span>
+                  </div>
+                  <div className="form-confirm-actions">
+                    <Button variant="ghost" size="sm" type="button" onClick={() => setConfirmPlanDelete(false)}>
+                      Keep
+                    </Button>
+                    <Button variant="danger" size="sm" type="button" onClick={deleteCurrentPlan}>
+                      Delete plan
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </section>
+          ) : (
+            <div
+              className="day-note-empty-card day-plan-empty-card"
+              role="button"
+              tabIndex={0}
+              onClick={startEditPlan}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  startEditPlan()
+                }
+              }}
+            >
+              <div className="day-note-empty-left">
+                <span className="day-note-empty-icon"><Crosshair size={15} /></span>
+                <div>
+                  <b>Attach pre-trade plan &amp; chart screenshots</b>
+                  <p>Write your trading plan and key levels before taking entries. Paste charts with ⌘V / Ctrl+V.</p>
+                </div>
+              </div>
+              <div className="day-note-empty-right">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  type="button"
+                  className="whitespace-nowrap"
+                  iconLeft={<Plus size={12} />}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    startEditPlan()
+                  }}
+                >
+                  Write plan
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  className="whitespace-nowrap"
+                  iconLeft={<ImagePlus size={12} />}
+                  title="Attach chart screenshot"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setPasteTarget('plan')
+                    planFileInputRef.current?.click()
+                  }}
+                >
+                  Attach chart
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* 2. Post-Trade / Session Note Section */}
+          {editing ? (
+            <section
+              className={cn('day-note is-editing', pasteTarget === 'note' && 'is-paste-target')}
+              onClick={() => setPasteTarget('note')}
+            >
+              <div className="day-note-head">
+                <span><PenLine size={12} /> Session note</span>
+                {note?.updatedAt && <time>{noteSavedLabel(note.updatedAt)}</time>}
               </div>
               <textarea
                 ref={textareaRef}
                 className="textarea day-note-input"
                 id="day-note-input"
-                aria-label="Journal note"
+                aria-label="Session note"
                 maxLength={2400}
-                placeholder="What did you see? What did you execute well? Paste chart screenshots (⌘V) or record your key lessons..."
+                placeholder="Record your session: what you saw, execution against your plan and key lessons. Paste chart screenshots (⌘V)..."
                 value={draft}
+                onFocus={() => setPasteTarget('note')}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -417,18 +878,18 @@ export function DayReviewModal() {
 
               <div className="day-note-foot">
                 <span className="day-note-hint">
-                  Press <b>⌘V / Ctrl+V</b> anywhere to paste a chart screenshot · <b>⌘/Ctrl + Enter</b> to save
+                  Press <b>⌘V / Ctrl+V</b> to paste charts · <b>⌘/Ctrl + Enter</b> to save
                 </span>
                 <div className="day-note-btn-group">
                   <button
                     type="button"
-                    className="day-attach-btn"
+                    className="day-attach-btn whitespace-nowrap"
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <ImagePlus size={12} />
                     <span>Attach chart</span>
                   </button>
-                  {hasNoteContent && (
+                  {hasNote && (
                     <Button variant="ghost" size="sm" type="button" onClick={() => setConfirmNoteDelete(true)}>
                       Delete
                     </Button>
@@ -460,10 +921,13 @@ export function DayReviewModal() {
                 </div>
               )}
             </section>
-          ) : hasNoteContent ? (
-            <section className="day-note">
+          ) : hasNote ? (
+            <section
+              className={cn('day-note', pasteTarget === 'note' && 'is-paste-target')}
+              onClick={() => setPasteTarget('note')}
+            >
               <div className="day-note-head">
-                <span><PenLine size={12} /> Note</span>
+                <span><PenLine size={12} /> Session note</span>
                 <div className="day-note-actions">
                   {note?.seeded && <Badge tone="violet">Sample</Badge>}
                   {note?.updatedAt && <time>{noteSavedLabel(note.updatedAt)}</time>}
@@ -484,30 +948,34 @@ export function DayReviewModal() {
               {note?.text && <p className="day-note-text">{note.text}</p>}
 
               {/* Attached Chart Screenshots Gallery */}
-              {images.length > 0 && (
-                <div className="day-note-images">
-                  {images.map((img, idx) => (
-                    <div key={idx} className="day-note-img-thumb" onClick={() => setZoomImage(img)}>
-                      <img src={img} alt={`Chart screenshot ${idx + 1}`} />
-                      <div className="day-note-img-overlay">
-                        <span className="day-note-img-zoom" title="View full size">
-                          <Maximize2 size={12} />
-                        </span>
-                        <button
-                          type="button"
-                          className="day-note-img-remove"
-                          title="Remove screenshot"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            removeImage(idx)
-                          }}
-                        >
-                          <Trash2 size={12} />
-                        </button>
+              {imagesLoading ? (
+                <div className="day-note-images-loading">Loading session screenshots…</div>
+              ) : (
+                images.length > 0 && (
+                  <div className="day-note-images">
+                    {images.map((img, idx) => (
+                      <div key={idx} className="day-note-img-thumb" onClick={() => setZoomImage(img)}>
+                        <img src={img} alt={`Chart screenshot ${idx + 1}`} />
+                        <div className="day-note-img-overlay">
+                          <span className="day-note-img-zoom" title="View full size">
+                            <Maximize2 size={12} />
+                          </span>
+                          <button
+                            type="button"
+                            className="day-note-img-remove"
+                            title="Remove screenshot"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              removeImage(idx)
+                            }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )
               )}
 
               {confirmNoteDelete && (
@@ -545,14 +1013,15 @@ export function DayReviewModal() {
                 <span className="day-note-empty-icon"><PenLine size={15} /></span>
                 <div>
                   <b>Add session note &amp; chart screenshots</b>
-                  <p>Record your execution plan, mistakes and market context. Paste charts with ⌘V / Ctrl+V.</p>
+                  <p>Review how you executed against your plan, mistakes made and lessons. Paste charts with ⌘V / Ctrl+V.</p>
                 </div>
               </div>
               <div className="day-note-empty-right">
                 <Button
-                  variant="primary"
+                  variant="secondary"
                   size="sm"
                   type="button"
+                  className="whitespace-nowrap"
                   iconLeft={<Plus size={12} />}
                   onClick={(e) => {
                     e.stopPropagation()
@@ -562,13 +1031,15 @@ export function DayReviewModal() {
                   Write note
                 </Button>
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   type="button"
+                  className="whitespace-nowrap"
                   iconLeft={<ImagePlus size={12} />}
                   title="Attach chart screenshot"
                   onClick={(e) => {
                     e.stopPropagation()
+                    setPasteTarget('note')
                     fileInputRef.current?.click()
                   }}
                 >
@@ -657,7 +1128,7 @@ export function DayReviewModal() {
               <span className="day-empty-icon"><Sparkles size={19} /></span>
               <div>
                 <b>No trades on this day</b>
-                <p>Use the note or chart attachment to capture your session watchlist or lessons.</p>
+                <p>Attach your pre-trade plan above before entering a trade, or capture session lessons.</p>
               </div>
             </div>
           )}
@@ -671,7 +1142,7 @@ export function DayReviewModal() {
                   {' '}Times shown in your local timezone · P&amp;L is net of fees.
                 </>
               ) : (
-                'A quiet day is still part of the process.'
+                'A clear plan before the bell keeps execution disciplined.'
               )}
             </span>
             <Button variant="ghost" size="sm" type="button" onClick={closeDayReview}>

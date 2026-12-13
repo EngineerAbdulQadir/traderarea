@@ -155,35 +155,96 @@ export function isDuplicateTrade(existing: Trade, candidate: Trade): boolean {
   return isSameTradeData(existing, candidate)
 }
 
+export function hasImportedTradeChanged(existing: Trade, candidate: Trade): boolean {
+  if (Math.abs((Number(existing.pnl) || 0) - (Number(candidate.pnl) || 0)) > 0.009) return true
+  if (Math.abs((Number(existing.fees) || 0) - (Number(candidate.fees) || 0)) > 0.009) return true
+  if (Math.abs((Number(existing.volume) || 0) - (Number(candidate.volume) || 0)) > 0.0001) return true
+
+  const candidateEntry = Number(candidate.entry) || 0
+  const existingEntry = Number(existing.entry) || 0
+  if (candidateEntry > 0 && Math.abs(existingEntry - candidateEntry) > 0.00001) return true
+
+  const candidateExit = Number(candidate.exit) || 0
+  const existingExit = Number(existing.exit) || 0
+  if (candidateExit > 0 && Math.abs(existingExit - candidateExit) > 0.00001) return true
+
+  if (candidate.date && existing.date !== candidate.date) return true
+  if (candidate.openDate && candidate.openDate !== candidate.date && existing.openDate !== candidate.openDate) {
+    return true
+  }
+  if (candidate.openTime && (!existing.openTime || !isSameTime(existing.openTime, candidate.openTime))) {
+    return true
+  }
+  if (candidate.closeTime && (!existing.closeTime || !isSameTime(existing.closeTime, candidate.closeTime))) {
+    return true
+  }
+  if (candidate.ticket && !tradeTicket(existing)) return true
+  return false
+}
+
+export function applyImportedTradeUpdate(existing: Trade, candidate: Trade): Trade {
+  const nextDate = candidate.date || existing.date
+  const merged: Trade = {
+    ...existing,
+    date: nextDate,
+    openTime: candidate.openTime || existing.openTime,
+    closeTime: candidate.closeTime || existing.closeTime,
+    ticker: candidate.ticker || existing.ticker,
+    instrument: candidate.instrument || existing.instrument,
+    side: candidate.side,
+    volume: candidate.volume || existing.volume,
+    entry: candidate.entry || existing.entry,
+    exit: candidate.exit || existing.exit,
+    stopLoss: candidate.stopLoss !== undefined ? candidate.stopLoss : existing.stopLoss,
+    takeProfit: candidate.takeProfit !== undefined ? candidate.takeProfit : existing.takeProfit,
+    pnl: candidate.pnl,
+    gross: candidate.gross,
+    fees: candidate.fees,
+    note: existing.note || candidate.note,
+    ...(candidate.ticket || existing.ticket ? { ticket: candidate.ticket || existing.ticket } : {}),
+  }
+
+  if (candidate.openDate && candidate.openDate !== nextDate) {
+    merged.openDate = candidate.openDate
+  } else {
+    delete merged.openDate
+  }
+
+  return merged
+}
+
 export function mergeImportedTrades(
   existing: Trade[],
   incoming: Trade[],
-): { next: Trade[]; added: Trade[]; skipped: number } {
+): { next: Trade[]; added: Trade[]; updated: Trade[]; skipped: number } {
+  const next = [...existing]
   const added: Trade[] = []
+  const updated: Trade[] = []
   let skipped = 0
 
   incoming.forEach((candidate) => {
-    const alreadyExists = existing.some((row) => isDuplicateTrade(row, candidate))
-    if (alreadyExists) {
-      skipped += 1
+    const matchIndex = next.findIndex((row) => isDuplicateTrade(row, candidate))
+    if (matchIndex >= 0) {
+      const matched = next[matchIndex]
+      if (hasImportedTradeChanged(matched, candidate)) {
+        const merged = applyImportedTradeUpdate(matched, candidate)
+        next[matchIndex] = merged
+        updated.push(merged)
+      } else {
+        skipped += 1
+      }
       return
     }
-    const alreadyAdded = added.some((row) => isDuplicateTrade(row, candidate))
-    if (alreadyAdded) {
-      skipped += 1
-      return
-    }
+    next.push(candidate)
     added.push(candidate)
   })
 
-  if (!added.length) {
-    return { next: existing, added: [], skipped }
+  if (!added.length && !updated.length) {
+    return { next: existing, added: [], updated: [], skipped }
   }
 
-  const next = [...existing, ...added].sort((a, b) =>
-    (a.date + a.openTime).localeCompare(b.date + b.openTime),
-  )
-  return { next, added, skipped }
+  next.sort((a, b) => (a.date + a.openTime).localeCompare(b.date + b.openTime))
+  return { next, added, updated, skipped }
 }
 
 export function tradeHoldMinutes(trade: Trade): number | null {

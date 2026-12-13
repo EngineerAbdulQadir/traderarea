@@ -79,6 +79,11 @@ export function DashboardPage() {
   const navigate = useNavigate()
   const today = todayISO()
   const rollingFrom = useMemo(() => dateToISO(addDays(startOfDay(new Date()), -29)), [])
+  const tomorrow = useMemo(() => dateToISO(addDays(startOfDay(new Date()), 1)), [])
+  const effectiveToday = useMemo(() => {
+    const hasTomorrowTrade = activeTrades.some((trade) => trade.date === tomorrow)
+    return hasTomorrowTrade ? tomorrow : today
+  }, [activeTrades, today, tomorrow])
   const [customRange, setCustomRange] = useState<DateRangeSelection | null>(() =>
     readDashboardCustomRange(),
   )
@@ -102,8 +107,8 @@ export function DashboardPage() {
 
   const hasRecentTrades = useMemo(
     () =>
-      activeTrades.some((trade) => trade.date && trade.date >= rollingFrom && trade.date <= today),
-    [activeTrades, rollingFrom, today],
+      activeTrades.some((trade) => trade.date && trade.date >= rollingFrom && trade.date <= effectiveToday),
+    [activeTrades, rollingFrom, effectiveToday],
   )
 
   const defaultFrom =
@@ -111,8 +116,8 @@ export function DashboardPage() {
       ? earliest
       : rollingFrom
   const from = customRange && isValidISODate(customRange.from) ? customRange.from : defaultFrom
-  const to = customRange && isValidISODate(customRange.to) ? customRange.to : today
-  const rangeTo = to > today ? today : to
+  const to = customRange && isValidISODate(customRange.to) ? customRange.to : effectiveToday
+  const rangeTo = to > effectiveToday ? effectiveToday : to
   const rangeFrom = from > rangeTo ? rangeTo : from
 
   // Any journal change (log, edit, delete or import) widens the metrics
@@ -121,11 +126,11 @@ export function DashboardPage() {
     if (!activeAccount) return
     if (!consumeDashboardRangeReset()) return
     if (earliest && earliest < rollingFrom) {
-      setCustomRange({ from: earliest, to: todayISO() })
+      setCustomRange({ from: earliest, to: effectiveToday })
     } else {
       setCustomRange(null)
     }
-  }, [journalRevision, activeAccount, earliest, rollingFrom])
+  }, [journalRevision, activeAccount, earliest, rollingFrom, effectiveToday])
   // Temporary design-preview switch: /?hero=a|b|c
   const heroVariant = (() => {
     if (typeof window === 'undefined') return 'a'

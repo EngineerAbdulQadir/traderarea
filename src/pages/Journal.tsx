@@ -23,6 +23,7 @@ import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { Calendar } from '@/components/calendar/Calendar'
+import { GoldMarketBriefCard } from '@/components/journal/GoldMarketBriefCard'
 import { ImportTradesModal } from '@/components/modals/ImportTradesModal'
 import { cn } from '@/lib/cn'
 
@@ -358,6 +359,8 @@ export function JournalPage() {
           </div>
         </div>
       </Card>
+
+      <GoldMarketBriefCard todayIso={today} />
 
       {/* Full-width Calendar */}
       <Card className="calendar-card journal-calendar-full w-full">

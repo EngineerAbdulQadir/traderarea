@@ -1,0 +1,8 @@
+{
+  "name": "Traders Area",
+  "description": "Traders Area — a clean trading journal for tracking trades, reviewing performance, and sharpening your edge.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

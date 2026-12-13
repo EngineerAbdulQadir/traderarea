@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import express, { type Request, type Response } from 'express'
 import { getMarketNews } from './lib/marketNews.ts'
 import { getMarketStories } from './lib/marketStories.ts'
+import { getGoldMarketBrief, type AgentTraderContext } from './lib/goldAgent.ts'
 import {
   createCollaborator,
   deleteCollaboratorById,
@@ -18,7 +19,7 @@ const IS_PROD = process.env.NODE_ENV === 'production'
 
 async function createApp() {
   const app = express()
-  app.use(express.json({ limit: '64kb' }))
+  app.use(express.json({ limit: '256kb' }))
 
   app.get('/api/collaborators', (_req: Request, res: Response) => {
     const data = listCollaboratorsWithCounts()
@@ -117,6 +118,24 @@ async function createApp() {
     }
 
     res.json(result)
+  })
+
+  app.post('/api/gold-brief', async (req: Request, res: Response) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {}
+    const traderContext =
+      body.traderContext && typeof body.traderContext === 'object'
+        ? (body.traderContext as AgentTraderContext)
+        : undefined
+    const trigger = typeof body.trigger === 'string' ? body.trigger : undefined
+    const forceRefresh = Boolean(body.forceRefresh)
+
+    const { status, payload } = await getGoldMarketBrief({
+      traderContext,
+      trigger,
+      forceRefresh,
+    })
+
+    res.status(status).json(payload)
   })
 
   if (!IS_PROD) {

@@ -83,11 +83,17 @@ export type SyncStatus = 'local' | 'checking' | 'migration' | 'syncing' | 'ready
 
 export type ToastTone = 'success' | 'error' | 'info'
 
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
 export interface ToastItem {
   id: string
   title: string
   message: string
   tone: ToastTone
+  action?: ToastAction
 }
 
 interface TradeEditorState {
@@ -158,6 +164,8 @@ interface AppContextValue {
   saveTrade: (trade: Trade) => void
   importTrades: (trades: Trade[]) => void
   deleteTrade: (id: string) => void
+  deleteTrades: (ids: string[]) => void
+  restoreTrades: (trades: Trade[]) => void
   saveNote: (accountId: string, date: string, text: string, images?: string[]) => void
   savePlan: (accountId: string, date: string, planText: string, planImages?: string[], planBias?: PlanBias) => void
   savePlanReview: (accountId: string, date: string, planFollowed: PlanFollowed) => void
@@ -184,7 +192,7 @@ interface AppContextValue {
   openSettings: () => void
   closeSettings: () => void
   toasts: ToastItem[]
-  showToast: (title: string, message: string, tone?: ToastTone) => void
+  showToast: (title: string, message: string, tone?: ToastTone, action?: ToastAction) => void
   dismissToast: (id: string) => void
   /** Where the workspace currently syncs to. */
   syncStatus: SyncStatus
@@ -424,9 +432,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const showToast = useCallback(
-    (title: string, message: string, tone: ToastTone = 'success') => {
+    (title: string, message: string, tone: ToastTone = 'success', action?: ToastAction) => {
       const id = `toast-${Date.now().toString(36)}-${toastCounter++}`
-      setToasts((previous) => [...previous.slice(-2), { id, title, message, tone }])
+      setToasts((previous) => [...previous.slice(-2), { id, title, message, tone, action }])
       const timer = window.setTimeout(() => {
         setToasts((previous) => previous.filter((toast) => toast.id !== id))
         timers.current.delete(id)
@@ -1092,8 +1100,64 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [allAccounts, brokerAccounts],
   )
 
-  const deleteTrade = useCallback((id: string) => {
-    setTrades((previous) => previous.filter((trade) => trade.id !== id))
+  const deleteTrades = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return
+      const idSet = new Set(ids)
+      const isCurrentDemo =
+        Boolean(baseAccount) &&
+        baseAccount!.source === 'demo' &&
+        realTradesForAccount(trades, baseAccount!.id).length === 0
+
+      if (isCurrentDemo && baseAccount) {
+        const resolved = resolveTrades(trades, baseAccount)
+        const remaining = resolved.filter((trade) => !idSet.has(trade.id))
+        if (remaining.length > 0) {
+          setTrades((previous) => {
+            const existingIds = new Set(previous.map((item) => item.id))
+            const toAdd = remaining.filter((item) => !existingIds.has(item.id))
+            return [...previous, ...toAdd].sort((a, b) =>
+              (a.date + a.openTime).localeCompare(b.date + b.openTime),
+            )
+          })
+        } else {
+          setAccounts((previous) =>
+            previous.map((acct) =>
+              acct.id === baseAccount.id ? { ...acct, source: 'manual' } : acct,
+            ),
+          )
+          setBrokerAccounts((previous) =>
+            previous.map((acct) =>
+              acct.id === baseAccount.id ? { ...acct, source: 'manual' } : acct,
+            ),
+          )
+        }
+      } else {
+        setTrades((previous) => previous.filter((trade) => !idSet.has(trade.id)))
+      }
+      setJournalRevision((value) => value + 1)
+      requestDashboardRangeReset()
+    },
+    [baseAccount, trades],
+  )
+
+  const deleteTrade = useCallback(
+    (id: string) => {
+      deleteTrades([id])
+    },
+    [deleteTrades],
+  )
+
+  const restoreTrades = useCallback((incoming: Trade[]) => {
+    if (!incoming.length) return
+    setTrades((previous) => {
+      const existingIds = new Set(previous.map((item) => item.id))
+      const toAdd = incoming.filter((item) => !existingIds.has(item.id))
+      if (!toAdd.length) return previous
+      return [...previous, ...toAdd].sort((a, b) =>
+        (a.date + a.openTime).localeCompare(b.date + b.openTime),
+      )
+    })
     setJournalRevision((value) => value + 1)
     requestDashboardRangeReset()
   }, [])
@@ -1311,6 +1375,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       saveTrade,
       importTrades,
       deleteTrade,
+      deleteTrades,
+      restoreTrades,
       saveNote,
       savePlan,
       savePlanReview,
@@ -1379,6 +1445,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       saveTrade,
       importTrades,
       deleteTrade,
+      deleteTrades,
+      restoreTrades,
       saveNote,
       savePlan,
       savePlanReview,

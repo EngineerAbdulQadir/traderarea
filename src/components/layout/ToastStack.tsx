@@ -32,6 +32,18 @@ export function ToastStack() {
                 <b>{toast.title}</b>
                 <span>{toast.message}</span>
               </div>
+              {toast.action && (
+                <button
+                  className="toast-action"
+                  type="button"
+                  onClick={() => {
+                    toast.action?.onClick()
+                    dismissToast(toast.id)
+                  }}
+                >
+                  {toast.action.label}
+                </button>
+              )}
               <button
                 className="toast-close"
                 type="button"

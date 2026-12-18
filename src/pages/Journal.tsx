@@ -40,6 +40,8 @@ export function JournalPage() {
     openTradeEditor,
     openChallenge,
     savePlanReview,
+    deleteTrades,
+    restoreTrades,
     showToast,
     viewingPhaseIndex,
     setViewingPhase,
@@ -153,6 +155,21 @@ export function JournalPage() {
         'info',
       )
     }
+  }
+
+  const handleDeleteDayTrades = (date: string) => {
+    const dayTrades = activeTrades.filter((trade) => trade.date === date)
+    if (!dayTrades.length) return
+    deleteTrades(dayTrades.map((trade) => trade.id))
+    showToast(
+      'Day trades deleted',
+      `Removed ${dayTrades.length} trade${dayTrades.length === 1 ? '' : 's'} from ${formatShortDate(date)}.`,
+      'info',
+      {
+        label: 'Undo',
+        onClick: () => restoreTrades(dayTrades),
+      },
+    )
   }
 
   return (
@@ -364,7 +381,13 @@ export function JournalPage() {
 
       {/* Full-width Calendar */}
       <Card className="calendar-card journal-calendar-full w-full">
-        <Calendar trades={activeTrades} notes={activeNotes} onOpenDay={openDayReview} focusDate={focusDate} />
+        <Calendar
+          trades={activeTrades}
+          notes={activeNotes}
+          onOpenDay={openDayReview}
+          onDeleteDayTrades={handleDeleteDayTrades}
+          focusDate={focusDate}
+        />
       </Card>
 
       <ImportTradesModal

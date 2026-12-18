@@ -38,6 +38,9 @@ export function DayReviewModal() {
     savePlan,
     savePlanReview,
     openTradeEditor,
+    deleteTrade,
+    deleteTrades,
+    restoreTrades,
     showToast,
   } = useApp()
   const { user } = useAuth()
@@ -435,6 +438,37 @@ export function DayReviewModal() {
     openTradeEditor({ trade })
   }
 
+  const handleDeleteDayTrades = () => {
+    if (!dayTrades.length) return
+    const removed = dayTrades.slice()
+    deleteTrades(removed.map((trade) => trade.id))
+    showToast(
+      'Day trades deleted',
+      `Removed ${removed.length} trade${removed.length === 1 ? '' : 's'} from ${formatLongDate(date)}.`,
+      'info',
+      {
+        label: 'Undo',
+        onClick: () => restoreTrades(removed),
+      },
+    )
+  }
+
+  const handleDeleteSingleTrade = (event: React.MouseEvent, tradeId: string) => {
+    event.stopPropagation()
+    const trade = dayTrades.find((item) => item.id === tradeId)
+    if (!trade) return
+    deleteTrade(trade.id)
+    showToast(
+      'Trade deleted',
+      `${trade.ticker} (${signedMoney(trade.pnl)}) was removed.`,
+      'info',
+      {
+        label: 'Undo',
+        onClick: () => restoreTrades([trade]),
+      },
+    )
+  }
+
   const statRows: { label: string; value: string; tone?: string }[] = [
     { label: 'Net P&L', value: signedMoney(stats.net), tone: stats.net > 0 ? 'is-pos' : stats.net < 0 ? 'is-neg' : '' },
     { label: 'Trades', value: String(stats.count) },
@@ -502,6 +536,19 @@ export function DayReviewModal() {
             <span className={cn('day-net num', stats.net > 0 && 'is-pos', stats.net < 0 && 'is-neg')}>
               {dayTrades.length ? signedMoney(stats.net) : '—'}
             </span>
+            {dayTrades.length > 0 && (
+              <Button
+                variant="danger"
+                size="sm"
+                type="button"
+                className="day-delete-trades-btn whitespace-nowrap"
+                iconLeft={<Trash2 size={12} />}
+                onClick={handleDeleteDayTrades}
+                title={`Delete all ${dayTrades.length} trade${dayTrades.length === 1 ? '' : 's'} on this day`}
+              >
+                Delete trades
+              </Button>
+            )}
             <ModalClose onClick={closeDayReview} />
           </div>
         </header>
@@ -1090,6 +1137,7 @@ export function DayReviewModal() {
                     <th className="r">Stop loss</th>
                     <th className="r">Take profit</th>
                     <th className="r">P&amp;L</th>
+                    <th className="r"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1116,6 +1164,17 @@ export function DayReviewModal() {
                         <td className="r num is-target">{trade.takeProfit ? formatPrice(trade.takeProfit) : '0'}</td>
                         <td className={cn('r num entry-pnl', trade.pnl > 0 && 'is-pos', trade.pnl < 0 && 'is-neg')}>
                           <b>{signedMoney(trade.pnl)}</b>
+                        </td>
+                        <td className="r day-table-action-cell">
+                          <button
+                            type="button"
+                            className="day-trade-delete-btn"
+                            title={`Delete ${trade.ticker} trade`}
+                            aria-label={`Delete ${trade.ticker} trade`}
+                            onClick={(event) => handleDeleteSingleTrade(event, trade.id)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
                         </td>
                       </tr>
                     )

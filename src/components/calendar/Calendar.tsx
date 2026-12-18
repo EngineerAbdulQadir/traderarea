@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Crosshair, PenLine } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Crosshair, PenLine, Trash2 } from 'lucide-react'
 import type { Note, Trade } from '@/lib/types'
 import {
   addDays,
@@ -17,6 +17,7 @@ interface CalendarProps {
   trades: Trade[]
   notes: Record<string, Note>
   onOpenDay: (date: string) => void
+  onDeleteDayTrades?: (date: string) => void
   focusDate?: string
 }
 
@@ -31,7 +32,7 @@ interface DayTradeRow {
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
-export function Calendar({ trades, notes, onOpenDay, focusDate }: CalendarProps) {
+export function Calendar({ trades, notes, onOpenDay, onDeleteDayTrades, focusDate }: CalendarProps) {
   const now = new Date()
   const [cursor, setCursor] = useState(() => {
     const current = new Date(now.getFullYear(), now.getMonth(), 1)
@@ -194,83 +195,104 @@ export function Calendar({ trades, notes, onOpenDay, focusDate }: CalendarProps)
 
                 const tone = row ? (row.pnl > 0 ? 'win' : row.pnl < 0 ? 'loss' : 'flat') : ''
 
+                const hasDeleteAction = Boolean(row && row.count > 0 && onDeleteDayTrades)
+
                 return (
-                  <button
-                    className={cn(
-                      'calendar-day',
-                      tone && `is-${tone}`,
-                      iso === today && 'is-today',
-                      future && 'is-future',
-                      (hasNote || hasPlan) && 'has-note',
-                      hasPlan && 'has-plan',
-                      !row && 'is-empty'
-                    )}
+                  <div
+                    className={cn('calendar-day-slot', hasDeleteAction && 'has-delete')}
                     key={iso}
-                    type="button"
-                    disabled={future}
-                    onClick={() => onOpenDay(iso)}
-                    title={`${formatLongDate(iso)}${
-                      row
-                        ? ` · ${row.count} trade${row.count > 1 ? 's' : ''} (${row.wins}W / ${row.losses}L)`
-                        : ' · No trades logged'
-                    }${hasPlan ? ' · Pre-trade plan attached' : ''}${
-                      note?.planFollowed === 'yes'
-                        ? ' · Followed plan'
-                        : note?.planFollowed === 'no'
-                          ? ' · Off plan'
-                          : ''
-                    }${hasNote ? ' · Session note recorded' : ''}`}
                   >
-                    {/* Top bar: Date Number & Indicators */}
-                    <div className="calendar-day-head">
-                      <span className="calendar-daynum">
-                        {date.getDate()}
-                        {date.getDate() === 1 && (
-                          <span className="calendar-day-month">
-                            {' '}
-                            {date.toLocaleDateString('en-US', { month: 'short' })}
-                          </span>
-                        )}
-                      </span>
-                      <div className="calendar-day-indicators">
-                        {hasPlan && (
-                          <span className="calendar-plan-badge" title="Pre-trade plan attached">
-                            <Crosshair size={10} />
-                          </span>
-                        )}
-                        {hasNote && (
-                          <span className="calendar-note-badge" title="Session note recorded">
-                            <PenLine size={10} />
+                    <button
+                      className={cn(
+                        'calendar-day',
+                        tone && `is-${tone}`,
+                        iso === today && 'is-today',
+                        future && 'is-future',
+                        (hasNote || hasPlan) && 'has-note',
+                        hasPlan && 'has-plan',
+                        !row && 'is-empty'
+                      )}
+                      type="button"
+                      disabled={future}
+                      onClick={() => onOpenDay(iso)}
+                      title={`${formatLongDate(iso)}${
+                        row
+                          ? ` · ${row.count} trade${row.count > 1 ? 's' : ''} (${row.wins}W / ${row.losses}L)`
+                          : ' · No trades logged'
+                      }${hasPlan ? ' · Pre-trade plan attached' : ''}${
+                        note?.planFollowed === 'yes'
+                          ? ' · Followed plan'
+                          : note?.planFollowed === 'no'
+                            ? ' · Off plan'
+                            : ''
+                      }${hasNote ? ' · Session note recorded' : ''}`}
+                    >
+                      {/* Top bar: Date Number & Indicators */}
+                      <div className="calendar-day-head">
+                        <span className="calendar-daynum">
+                          {date.getDate()}
+                          {date.getDate() === 1 && (
+                            <span className="calendar-day-month">
+                              {' '}
+                              {date.toLocaleDateString('en-US', { month: 'short' })}
+                            </span>
+                          )}
+                        </span>
+                        <div className="calendar-day-indicators">
+                          {hasPlan && (
+                            <span className="calendar-plan-badge" title="Pre-trade plan attached">
+                              <Crosshair size={10} />
+                            </span>
+                          )}
+                          {hasNote && (
+                            <span className="calendar-note-badge" title="Session note recorded">
+                              <PenLine size={10} />
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="calendar-day-body">
+                        {row ? (
+                          <>
+                            <span className="calendar-pnl num">{compactSignedMoney(row.pnl)}</span>
+                            <span className="calendar-day-stats">
+                              <span className="num">{row.count} trade{row.count > 1 ? 's' : ''}</span>
+                              <span className="sep">·</span>
+                              <span className="is-pos">{row.wins}W</span>
+                              <span className="sep">·</span>
+                              <span className="is-neg">{row.losses}L</span>
+                            </span>
+                          </>
+                        ) : (
+                          <span className="calendar-day-empty">
+                            {hasPlan && hasNote ? (
+                              <span className="calendar-plan-preview-hint">Plan · Note</span>
+                            ) : hasPlan ? (
+                              <span className="calendar-plan-preview-hint">Plan ready</span>
+                            ) : hasNote ? (
+                              <span className="calendar-note-preview-hint">Reflection</span>
+                            ) : null}
                           </span>
                         )}
                       </div>
-                    </div>
+                    </button>
 
-                    <div className="calendar-day-body">
-                      {row ? (
-                        <>
-                          <span className="calendar-pnl num">{compactSignedMoney(row.pnl)}</span>
-                          <span className="calendar-day-stats">
-                            <span className="num">{row.count} trade{row.count > 1 ? 's' : ''}</span>
-                            <span className="sep">·</span>
-                            <span className="is-pos">{row.wins}W</span>
-                            <span className="sep">·</span>
-                            <span className="is-neg">{row.losses}L</span>
-                          </span>
-                        </>
-                      ) : (
-                        <span className="calendar-day-empty">
-                          {hasPlan && hasNote ? (
-                            <span className="calendar-plan-preview-hint">Plan · Note</span>
-                          ) : hasPlan ? (
-                            <span className="calendar-plan-preview-hint">Plan ready</span>
-                          ) : hasNote ? (
-                            <span className="calendar-note-preview-hint">Reflection</span>
-                          ) : null}
-                        </span>
-                      )}
-                    </div>
-                  </button>
+                    {hasDeleteAction && row && (
+                      <button
+                        type="button"
+                        className="calendar-day-delete"
+                        title={`Delete ${row.count} trade${row.count === 1 ? '' : 's'} on ${formatLongDate(iso)}`}
+                        aria-label={`Delete ${row.count} trade${row.count === 1 ? '' : 's'} on ${formatLongDate(iso)}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onDeleteDayTrades?.(iso)
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </div>
                 )
               })}
               <div
